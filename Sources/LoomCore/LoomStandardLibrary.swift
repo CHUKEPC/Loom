@@ -401,7 +401,7 @@ public enum LoomStandardLibrary {
             return frac == 0 ? "\(whole) \(byteUnits[i])" : "\(whole).\(frac) \(byteUnits[i])"
         }
         let rounded = tenths / 10
-        return (rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)) + " " + byteUnits[i]
+        return (rounded == rounded.rounded() ? String(format: "%.0f", rounded) : String(format: "%.1f", rounded)) + " " + byteUnits[i]
     }
 
     private static func formatDuration(_ n: Double) -> String {

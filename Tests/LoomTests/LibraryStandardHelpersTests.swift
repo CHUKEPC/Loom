@@ -56,6 +56,11 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("format.bytes", [.double(2.25 * 1_073_741_824)]), .string("2.3 GB"))
         XCTAssertEqual(libs.callPure("format.bytes", [.double(3.5 * 1_099_511_627_776)]), .string("3.5 TB"))
         XCTAssertEqual(libs.callPure("format.bytes", [.double(2048.0 * 1_099_511_627_776)]), .string("2048 TB"))
+        XCTAssertEqual(libs.callPure("format.bytes", [.double(1e16 * 1_099_511_627_776)]), .string("10000000000000000 TB"))
+        for huge in [1e31, 1e300, Double.greatestFiniteMagnitude] {
+            guard case let .string(text) = libs.callPure("format.bytes", [.double(huge)]) else { return XCTFail("format.bytes(\(huge)) is not a string") }
+            XCTAssertTrue(text.hasSuffix(" TB"), text)
+        }
         XCTAssertEqual(libs.callPure("format.bytes", [.double(.nan)]), .null)
         XCTAssertEqual(libs.callPure("format.bytes", [.double(.infinity)]), .null)
         XCTAssertEqual(libs.callPure("format.bytes", [.string("x")]), .null)
