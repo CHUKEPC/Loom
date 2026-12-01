@@ -132,7 +132,12 @@ Every `ScrollView` scrolls on layers; there is no `NSScrollView` behind a Loom s
 - **Observing.** `addLiveScrollObserver` reports a gesture's start and end; `visualScrollOffset(of:)` gives the presented offset. A document reads the offset with `ScrollView(offset: $y)`, and a view's size and top-left in the root (`width`, `height`, `rootX`, `rootY`; on a scroll also its offsets and content size) with `.geometry($g)`, written in the same update as the scroll or layout.
 - **Accessibility.** A scroll whose content overflows is an `AXScrollArea` with its visible children.
 - `shouldScroll` lets the host drop events (for example during a live swipe).
-- Scrolling runs on the main thread; there is no off-main responsive scrolling.
+- **Momentum on the render server.** When a trackpad fling ends with velocity, the whole glide is planned at once in `LoomScrollPhysics`: an exponential decay (`decelerationRate`, 0.99673 per ms, AppKit's feel) and, at an edge, a rubber-band spring (`rubberBandCoefficient`, `bounceRate`).
+  The plan is a `CAKeyframeAnimation` on the scroll's content layer and its pinned headers, issued a short window ahead (`glideLookahead`, 0.25 s, ramped in over the first frames) and reissued as the window runs out, so the render server moves the content and a busy main thread doesn't stutter it.
+  Each display frame the main thread only writes the matching model offset, so scroll observers, `.loadMore`, anchoring and lazy rows (realised ahead of the window) see the real position.
+  Content that changes above the viewport rebases the plan without a jump.
+  A new trackpad touch or wheel event, or a programmatic scroll, stops the glide at the presented position; a stretched edge then springs back or follows the finger. There is one glide engine (`LayerScrollGlide.swift`) and no `NSScrollView` momentum. `LOOM_MOMENTUM_LOG=1` logs the momentum events.
+- Dragging and wheel steps run on the main thread; only the momentum after release runs on the render server.
 
 How lists keep what the user sees in place is in [list-stability.md](list-stability.md).
 
