@@ -41,6 +41,8 @@ public enum LoomSensitivity: UInt8, CaseIterable {
     case account
     case secrets
     case money
+    case developer
+    case connection
 
     public var reason: String {
         switch self {
@@ -50,6 +52,8 @@ public enum LoomSensitivity: UInt8, CaseIterable {
         case .account: return "deletes or resets the account"
         case .secrets: return "reveals secret keys or sign-in data"
         case .money: return "moves money (payments, Stars, TON or gifts)"
+        case .developer: return "changes developer settings, opens developer tools, crashes the app or resets its data"
+        case .connection: return "changes how the app connects (proxy servers)"
         }
     }
 
