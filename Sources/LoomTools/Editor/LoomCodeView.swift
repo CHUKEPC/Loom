@@ -327,6 +327,7 @@ final class LoomCodeTextView: NSTextView {
     var onJumpToRange: ((NSRange) -> Void)?
     var onJumpToDoc: ((LoomDocEntry) -> Void)?
     var onKeyCommand: ((NSEvent) -> Bool)?
+    weak var fallbackUndo: UndoManager?
     let popup = CompletionPopup()
     let docPopover = DocPopover()
     let signaturePopover = SignatureHelpPopover()
@@ -344,6 +345,39 @@ final class LoomCodeTextView: NSTextView {
     private var matchedBrackets: (Int, Int)?
     private var imagePreviewCache: [String: NSImage] = [:]
     private var lastCacheDark: Bool?
+
+    private var undoTarget: UndoManager? {
+        if let own = undoManager, own.canUndo { return own }
+        return fallbackUndo ?? undoManager
+    }
+
+    private var redoTarget: UndoManager? {
+        if let own = undoManager, own.canRedo { return own }
+        return fallbackUndo ?? undoManager
+    }
+
+    @objc func undo(_ sender: Any?) {
+        undoTarget?.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        redoTarget?.redo()
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)):
+            let target = undoTarget
+            (item as? NSMenuItem)?.title = target?.undoMenuItemTitle ?? "Undo"
+            return target?.canUndo == true
+        case #selector(redo(_:)):
+            let target = redoTarget
+            (item as? NSMenuItem)?.title = target?.redoMenuItemTitle ?? "Redo"
+            return target?.canRedo == true
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
 
     static let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}"]
     static let closers: Set<Character> = [")", "]", "}"]

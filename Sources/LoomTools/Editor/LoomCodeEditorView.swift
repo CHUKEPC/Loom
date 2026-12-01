@@ -39,6 +39,11 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
         didSet { libraryNames = Set(completion.libraries.map(\.name)); highlight() }
     }
     public var jsonCompletions: [LoomCompletionItem] = []
+    public var fallbackUndoManager: UndoManager? {
+        get { codeView.fallbackUndo }
+        set { codeView.fallbackUndo = newValue }
+    }
+    private let textUndo = UndoManager()
     public private(set) var language: Language = .loom
     private var libraryNames: Set<String> = []
 
@@ -87,7 +92,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
         codeView.hidePopovers()
         codeView.string = text
         codeView.setSelectedRange(NSRange(location: 0, length: 0))
-        codeView.undoManager?.removeAllActions()
+        textUndo.removeAllActions()
         settingText = false
         diagnostics = []
         highlight()
@@ -118,6 +123,10 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
         syncDiagnostics()
         codeView.updateBracketMatch()
         onChange?(codeView.string)
+    }
+
+    public func undoManager(for view: NSTextView) -> UndoManager? {
+        textUndo
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
