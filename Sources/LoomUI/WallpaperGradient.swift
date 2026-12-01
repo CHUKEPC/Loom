@@ -214,14 +214,22 @@ enum LoomWallpaperGradient {
         guard maxFrame > 1 else { return [] }
         var images: [CGImage] = []
         images.reserveCapacity(maxFrame)
+        var previousStep: CGFloat?
         for frameIndex in 0 ..< maxFrame {
             let t = curve(CGFloat(frameIndex) / CGFloat(maxFrame - 1))
             let globalStep = Int(t * CGFloat(maxFrame))
             let stepT = min(1, CGFloat(globalStep) / CGFloat(maxFrame - 1))
+            if stepT == previousStep, let previous = images.last {
+                images.append(previous)
+                continue
+            }
             let morphed = (0 ..< start.count).map { i in
                 CGPoint(x: start[i].x * (1 - stepT) + end[i].x * stepT, y: start[i].y * (1 - stepT) + end[i].y * stepT)
             }
-            if let image = image(size: size, colors: colors, positions: morphed) { images.append(image) }
+            if let image = image(size: size, colors: colors, positions: morphed) {
+                images.append(image)
+                previousStep = stepT
+            }
         }
         return images
     }
