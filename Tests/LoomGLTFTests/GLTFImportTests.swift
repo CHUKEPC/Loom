@@ -1,0 +1,376 @@
+import XCTest
+import simd
+import LoomModelPayload
+import Loom3D
+@testable import LoomGLTF
+
+final class GLTFImportTests: XCTestCase {
+    static let demo = DemoGLTF3D.glb()
+
+    func triangleWriter(mode: Int = 4, indices: [UInt16]? = [0, 1, 2]) -> GLTFWriter {
+        var w = GLTFWriter()
+        let pos = w.floats([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], type: "VEC3", minMax: true)
+        var prim: [String: Any] = ["attributes": ["POSITION": pos], "mode": mode]
+        if let indices { prim["indices"] = w.uint16(indices, type: "SCALAR") }
+        w.meshes = [["primitives": [prim]]]
+        w.nodes = [["mesh": 0]]
+        w.sceneNodes = [0]
+        return w
+    }
+
+    func json(_ object: [String: Any]) -> Data {
+        try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    func expectError(_ data: Data, options: GLTFImportOptions = .standard, file: StaticString = #filePath, line: UInt = #line, _ match: (GLTFError) -> Bool) {
+        do {
+            _ = try GLTFImporter.payload(from: data, options: options)
+            XCTFail("expected an error", file: file, line: line)
+        } catch let e as GLTFError {
+            XCTAssertTrue(match(e), "unexpected \(e)", file: file, line: line)
+        } catch {
+            XCTFail("unexpected \(error)", file: file, line: line)
+        }
+    }
+
+    func isMalformed(_ e: GLTFError) -> Bool { if case .malformed = e { return true }; return false }
+    func isLimit(_ e: GLTFError) -> Bool { if case .limitExceeded = e { return true }; return false }
+    func isUnsupported(_ e: GLTFError) -> Bool { if case .unsupported = e { return true }; return false }
+
+    func testDemoImportsWithSkeletonClipsMaterialsAndTexture() throws {
+        let payload = try GLTFImporter.payload(from: Self.demo)
+        let joints = try XCTUnwrap(payload.skeleton).joints
+        XCTAssertEqual(joints.count, 19)
+        XCTAssertEqual(joints[0].name, "robot")
+        XCTAssertEqual(joints[0].parentIndex, -1)
+        XCTAssertTrue(joints.contains { $0.name == "rightHand" })
+        XCTAssertTrue(joints.contains { $0.name == "antenna" })
+        XCTAssertEqual(payload.meshes.count, 5)
+        XCTAssertTrue(payload.meshes.allSatisfy { $0.isSkinned })
+        XCTAssertEqual(Set(payload.animations.map(\.name)), Set(DemoGLTF3D.clipNames))
+        XCTAssertEqual(payload.materials.count, 4)
+        XCTAssertEqual(payload.materials[3].lighting, .constant)
+        XCTAssertEqual(payload.materials[2].texture, 0)
+        XCTAssertEqual(payload.textures.count, 1)
+        XCTAssertEqual(payload.textures[0].width, 256)
+        XCTAssertEqual(payload.textures[0].height, 128)
+        XCTAssertEqual(payload.materials[0].metalness, 0.55, accuracy: 1e-4)
+        XCTAssertEqual(payload.materials[0].color.x, 0xE9 / 255.0, accuracy: 0.01)
+        XCTAssertNoThrow(try payload.validate(limits: .plugin))
+        XCTAssertNoThrow(try ModelPreviewPayload.decode(payload.encoded(), limits: .plugin))
+    }
+
+    func testUnalignedGLBSlicePreservesAllPayloadSections() throws {
+        let glb = DemoGLTF3D.glb()
+        let framed = Data([1, 2, 3]) + glb + Data([4, 5])
+        let slice = framed[3..<(3 + glb.count)]
+        XCTAssertTrue(GLTFImporter.isGLB(slice))
+        XCTAssertEqual(try GLTFImporter.payload(from: slice, options: .plugin),
+                       try GLTFImporter.payload(from: glb, options: .plugin))
+    }
+
+    func testEmbeddedGLTFMatchesGLB() throws {
+        let a = try GLTFImporter.payload(from: Self.demo)
+        let b = try GLTFImporter.payload(from: DemoGLTF3D.gltf())
+        XCTAssertEqual(a, b)
+    }
+
+    func testMorphTargetIsBakedWithDefaultWeights() throws {
+        let payload = try GLTFImporter.payload(from: Self.demo)
+        let head = try XCTUnwrap(payload.meshes.first { $0.material == 2 })
+        var top: Float = -.greatestFiniteMagnitude
+        var i = 1
+        while i < head.positions.count { top = max(top, head.positions[i]); i += 3 }
+        XCTAssertEqual(top, 1.80 + 0.17 * (1 - 0.35 * 0.22), accuracy: 2e-3)
+    }
+
+    func testBindPoseMatchesNodesAndSkinsToIdentity() throws {
+        let asset = try Model3DAsset(id: "robot", payload: GLTFImporter.payload(from: Self.demo))
+        let skel = try XCTUnwrap(asset.skeleton)
+        let hand = try XCTUnwrap(skel.jointIndex(named: "rightHand"))
+        let c = skel.bindGlobal[hand].columns.3
+        XCTAssertEqual(c.x, 0.25, accuracy: 1e-5)
+        XCTAssertEqual(c.y, 0.93, accuracy: 1e-5)
+        let player = AnimationPlayer3D(asset: asset)
+        player.evaluatePose()
+        for m in player.skinMatrices {
+            XCTAssertEqual(simd_length(m.columns.3 - F4(0, 0, 0, 1)), 0, accuracy: 1e-4)
+        }
+        let antenna = try XCTUnwrap(asset.submeshes.first { $0.materialIndex == 3 })
+        let j = try XCTUnwrap(skel.jointIndex(named: "antenna"))
+        XCTAssertTrue(antenna.vertices.allSatisfy { Int($0.j0) == j && $0.w0 == 1 })
+        XCTAssertGreaterThan(antenna.lo.y, 1.85)
+    }
+
+    func testClipsAnimateJointsAndRigidNodes() throws {
+        let asset = try Model3DAsset(id: "robot", payload: GLTFImporter.payload(from: Self.demo))
+        let skel = try XCTUnwrap(asset.skeleton)
+        let player = AnimationPlayer3D(asset: asset)
+        player.play(clip: "walk")
+        player.advance(dt: 0.25)
+        player.evaluatePose()
+        let thigh = try XCTUnwrap(skel.jointIndex(named: "rightThigh"))
+        let foot = try XCTUnwrap(skel.jointIndex(named: "rightFoot"))
+        let footPos = player.globalPose[foot].columns.3
+        XCTAssertLessThan(footPos.z, -0.1)
+        XCTAssertEqual(player.globalPose[thigh].columns.3.y, 0.95 - 0.025 - 0.05, accuracy: 0.01)
+        let antenna = try XCTUnwrap(skel.jointIndex(named: "antenna"))
+        let axis = player.globalPose[antenna].columns.0
+        XCTAssertEqual(axis.x, 0, accuracy: 0.15)
+        XCTAssertEqual(abs(axis.z), 1, accuracy: 0.05)
+    }
+
+    func testStepAndCubicSamplersAreResampled() throws {
+        let payload = try GLTFImporter.payload(from: Self.demo)
+        let dance = try XCTUnwrap(payload.animations.first { $0.name == "dance" })
+        let wave = try XCTUnwrap(payload.animations.first { $0.name == "wave" })
+        XCTAssertEqual(dance.tracks[0].times.count, 9 + 8)
+        XCTAssertEqual(wave.tracks[0].times.count, 9)
+        let asset = try Model3DAsset(id: "robot", payload: payload)
+        let hips = try XCTUnwrap(asset.skeleton?.jointIndex(named: "hips"))
+        let player = AnimationPlayer3D(asset: asset)
+        player.play(clip: "dance", loop: false)
+        player.setTime(0.2499)
+        player.evaluatePose()
+        let before = player.globalPose[hips].columns.0
+        player.setTime(0.2501)
+        player.evaluatePose()
+        let after = player.globalPose[hips].columns.0
+        XCTAssertGreaterThan(simd_length(before - after), 0.5)
+        let rotation = try XCTUnwrap(wave.tracks.first)
+        let q = SIMD4<Float>(rotation.rotations[4], rotation.rotations[5], rotation.rotations[6], rotation.rotations[7])
+        XCTAssertEqual(simd_length(q), 1, accuracy: 1e-4)
+    }
+
+    func testTriangleStripFanAndUnindexed() throws {
+        let strip = try GLTFImporter.payload(from: triangleWriter(mode: 5, indices: [0, 1, 2, 3]).glb())
+        XCTAssertEqual(strip.meshes[0].indices, [0, 1, 2, 2, 1, 3])
+        let fan = try GLTFImporter.payload(from: triangleWriter(mode: 6, indices: [0, 1, 3, 2]).glb())
+        XCTAssertEqual(fan.meshes[0].indices, [1, 3, 0, 3, 2, 0])
+        let plain = try GLTFImporter.payload(from: triangleWriter(indices: nil).glb())
+        XCTAssertEqual(plain.meshes[0].indices, [0, 1, 2])
+        let lines = triangleWriter(mode: 1)
+        expectError(lines.glb(), isMalformed)
+    }
+
+    func testStaticNodeTransformsAreBakedAndMirroredWindingFlips() throws {
+        var w = triangleWriter()
+        w.nodes = [["children": [1], "translation": [0, 2, 0]], ["mesh": 0, "scale": [-1, 1, 1]]]
+        let payload = try GLTFImporter.payload(from: w.glb())
+        XCTAssertNil(payload.skeleton)
+        XCTAssertEqual(Array(payload.meshes[0].positions[0 ..< 6]), [0, 2, 0, -1, 2, 0])
+        XCTAssertEqual(payload.meshes[0].indices, [0, 2, 1])
+        XCTAssertTrue(payload.meshes[0].normals.isEmpty)
+    }
+
+    func testMatrixNodesDecompose() throws {
+        var w = triangleWriter()
+        let q = simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1))
+        var m = simd_float4x4(q)
+        m.columns.3 = SIMD4(1, 2, 3, 1)
+        w.nodes = [["mesh": 0, "matrix": (0 ..< 4).flatMap { c in (0 ..< 4).map { Double(m[c][$0]) } }]]
+        let payload = try GLTFImporter.payload(from: w.glb())
+        let p = payload.meshes[0].positions
+        XCTAssertEqual(p[3], 1, accuracy: 1e-5)
+        XCTAssertEqual(p[4], 3, accuracy: 1e-5)
+        XCTAssertEqual(p[5], 3, accuracy: 1e-5)
+    }
+
+    func testSecondSkinWithDifferentInverseBindDuplicatesJoint() throws {
+        var w = GLTFWriter()
+        let pos = w.floats([0, 0, 0, 1, 0, 0, 0, 1, 0], type: "VEC3", minMax: true)
+        let joints = w.uint8([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], type: "VEC4")
+        let weights = w.floats([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], type: "VEC4")
+        let idx = w.uint16([0, 1, 2], type: "SCALAR")
+        w.meshes = [["primitives": [["attributes": ["POSITION": pos, "JOINTS_0": joints, "WEIGHTS_0": weights], "indices": idx]]]]
+        let ibmA = w.floats([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1], type: "MAT4")
+        let ibmB = w.floats([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], type: "MAT4")
+        w.skins = [["joints": [0], "inverseBindMatrices": ibmA], ["joints": [0], "inverseBindMatrices": ibmB]]
+        w.nodes = [["name": "bone", "translation": [0, 1, 0]], ["mesh": 0, "skin": 0], ["mesh": 0, "skin": 1]]
+        w.sceneNodes = [0, 1, 2]
+        let payload = try GLTFImporter.payload(from: w.glb())
+        let skel = try XCTUnwrap(payload.skeleton)
+        XCTAssertEqual(skel.joints.map(\.name), ["bone", "bone~1"])
+        XCTAssertEqual(payload.meshes[0].jointIndices[0], 0)
+        XCTAssertEqual(payload.meshes[1].jointIndices[0], 1)
+        XCTAssertEqual(skel.joints[1].inverseBindMatrix.columns.3.y, 0)
+    }
+
+    func testSparseAccessorAndQuantizedPositions() throws {
+        var w = GLTFWriter()
+        let base = w.uint8([0, 0, 0, 255, 0, 0, 0, 255, 0], type: "VEC3", normalized: true)
+        let sparseIdx = w.view(Data([2, 0]))
+        var values = Data()
+        for f: Float in [0, 0.5, 0.25] { withUnsafeBytes(of: f.bitPattern.littleEndian) { values.append(contentsOf: $0) } }
+        let sparseVals = w.view(values)
+        let sparsePos = w.floats([0, 0, 0, 1, 0, 0, 0, 1, 0], type: "VEC3")
+        w.accessors[sparsePos]["sparse"] = ["count": 1, "indices": ["bufferView": sparseIdx, "componentType": 5123], "values": ["bufferView": sparseVals]]
+        let idx = w.uint16([0, 1, 2], type: "SCALAR")
+        w.meshes = [["primitives": [["attributes": ["POSITION": base], "indices": idx], ["attributes": ["POSITION": sparsePos], "indices": idx]]]]
+        w.nodes = [["mesh": 0]]
+        w.sceneNodes = [0]
+        let payload = try GLTFImporter.payload(from: w.glb())
+        XCTAssertEqual(payload.meshes[0].positions[3], 1, accuracy: 1e-6)
+        XCTAssertEqual(Array(payload.meshes[1].positions[6 ..< 9]), [0, 0.5, 0.25])
+    }
+
+    func testRejectsMalformedContainers() {
+        expectError(Data("hello".utf8)) { $0 == .notGLTF }
+        expectError(Data(repeating: 0, count: 64)) { $0 == .notGLTF }
+        var glb = triangleWriter().glb()
+        glb[8] = glb[8] &+ 4
+        expectError(glb, isMalformed)
+        var chunk = triangleWriter().glb()
+        chunk[12] = 0xFF; chunk[13] = 0xFF; chunk[14] = 0xFF; chunk[15] = 0x7F
+        expectError(chunk, isMalformed)
+        var version = triangleWriter().glb()
+        version[4] = 1
+        expectError(version, isUnsupported)
+        expectError(json(["asset": ["version": "1.0"]]), isUnsupported)
+        expectError(json(["asset": ["version": "2.0"], "extensionsRequired": ["KHR_draco_mesh_compression"]]), isUnsupported)
+        let deep = "{\"asset\":{\"version\":\"2.0\"},\"x\":" + String(repeating: "[", count: 100) + String(repeating: "]", count: 100) + "}"
+        expectError(Data(deep.utf8), isLimit)
+    }
+
+    func testRejectsOutOfRangeAccessorsAndIndices() {
+        var w = triangleWriter()
+        w.accessors[0]["count"] = 400
+        expectError(w.glb(), isMalformed)
+        var idx = triangleWriter(indices: [0, 1, 9])
+        expectError(idx.glb(), isMalformed)
+        idx = triangleWriter()
+        idx.accessors[1]["bufferView"] = 99
+        expectError(idx.glb(), isMalformed)
+        var stride = triangleWriter()
+        stride.bufferViews[0]["byteStride"] = 6
+        expectError(stride.glb(), isMalformed)
+        var huge = triangleWriter()
+        huge.accessors.append(["componentType": 5126, "count": 2_000_000_000, "type": "MAT4"])
+        huge.meshes = [["primitives": [["attributes": ["POSITION": 0, "NORMAL": 2]]]]]
+        expectError(huge.glb()) { _ in true }
+        var nan = GLTFWriter()
+        let pos = nan.floats([0, .nan, 0, 1, 0, 0, 0, 1, 0], type: "VEC3")
+        nan.meshes = [["primitives": [["attributes": ["POSITION": pos]]]]]
+        nan.nodes = [["mesh": 0]]
+        nan.sceneNodes = [0]
+        expectError(nan.glb(), isMalformed)
+    }
+
+    func testPositionsBeyondTheAssetBoundAreRejected() throws {
+        var far = GLTFWriter()
+        let pos = far.floats([0, 0, 0, 2e9, 0, 0, 0, 1, 0], type: "VEC3")
+        far.meshes = [["primitives": [["attributes": ["POSITION": pos]]]]]
+        far.nodes = [["mesh": 0]]
+        far.sceneNodes = [0]
+        expectError(far.glb(), isLimit)
+        expectError(far.glb(), options: .plugin, isLimit)
+        var scaled = triangleWriter()
+        scaled.nodes = [["mesh": 0, "scale": [3e9, 1, 1]]]
+        expectError(scaled.glb(), options: .plugin, isLimit)
+        var edge = triangleWriter()
+        edge.nodes = [["mesh": 0, "scale": [1e9, 1, 1]]]
+        let payload = try GLTFImporter.payload(from: edge.glb(), options: .plugin)
+        let decoded = try ModelPreviewPayload.decode(payload.encoded(), limits: .plugin)
+        XCTAssertNoThrow(try Model3DAsset(id: "edge", payload: decoded, limits: .plugin))
+    }
+
+    func testRejectsBadHierarchies() {
+        var cycle = triangleWriter()
+        cycle.nodes = [["mesh": 0, "children": [1]], ["children": [0]]]
+        cycle.sceneNodes = []
+        expectError(cycle.glb(), isMalformed)
+        var twoParents = triangleWriter()
+        twoParents.nodes = [["children": [2]], ["children": [2]], ["mesh": 0]]
+        twoParents.sceneNodes = [0, 1]
+        expectError(twoParents.glb(), isMalformed)
+        var selfChild = triangleWriter()
+        selfChild.nodes = [["mesh": 0, "children": [0]]]
+        expectError(selfChild.glb(), isMalformed)
+        var deep = triangleWriter()
+        deep.nodes = (0 ..< 400).map { $0 == 399 ? ["mesh": 0] : ["children": [$0 + 1]] }
+        expectError(deep.glb(), isLimit)
+        var badMesh = triangleWriter()
+        badMesh.nodes = [["mesh": 7]]
+        expectError(badMesh.glb(), isMalformed)
+    }
+
+    func testExternalResourcesNeedSafeResolver() {
+        var w = triangleWriter()
+        var doc = w.document(bufferURI: "model.bin")
+        let external = json(doc)
+        expectError(external, isUnsupported)
+        var opts = GLTFImportOptions.standard
+        let bin = w.bin
+        opts.resolveURI = { $0 == "model.bin" ? bin : nil }
+        XCTAssertNoThrow(try GLTFImporter.payload(from: external, options: opts))
+        doc = w.document(bufferURI: "../secret.bin")
+        expectError(json(doc), options: opts, isMalformed)
+        doc = w.document(bufferURI: "/etc/passwd")
+        expectError(json(doc), options: opts, isMalformed)
+        doc = w.document(bufferURI: "file:///etc/passwd")
+        expectError(json(doc), options: opts, isMalformed)
+        doc = w.document(bufferURI: "a/%2E%2E/b.bin")
+        expectError(json(doc), options: opts, isMalformed)
+        w.bin.append(contentsOf: [1, 2, 3])
+        doc = w.document(bufferURI: "data:application/octet-stream,abc")
+        expectError(json(doc), isUnsupported)
+    }
+
+    func testTrustLimitsApply() throws {
+        let big = DemoGLTF3D.glb()
+        var opts = GLTFImportOptions.untrusted
+        opts.limits.maxJoints = 8
+        expectError(big, options: opts, isLimit)
+        var small = GLTFImportOptions.untrusted
+        small.limits.maxFileSize = 1024
+        expectError(big, options: small, isLimit)
+        var verts = GLTFImportOptions.plugin
+        verts.limits.maxVertices = 100
+        expectError(big, options: verts, isLimit)
+        var tex = GLTFImportOptions.plugin
+        tex.limits.maxTextures = 0
+        let payload = try GLTFImporter.payload(from: big, options: tex)
+        XCTAssertTrue(payload.textures.isEmpty)
+        XCTAssertEqual(payload.materials[2].texture, -1)
+        var dim = GLTFImportOptions.plugin
+        dim.limits.maxTextureDimension = 64
+        XCTAssertEqual(try GLTFImporter.payload(from: big, options: dim).textures[0].width, 64)
+    }
+
+    func testNamesAreSanitized() throws {
+        var w = triangleWriter()
+        w.nodes = [["mesh": 0, "name": "a/b\\c\u{1}"]]
+        XCTAssertNoThrow(try GLTFImporter.payload(from: w.glb()))
+        XCTAssertEqual(GLTFNames.sanitize("a/b\\c\u{1}", fallback: "x", maxBytes: 64), "a_b_c_")
+        XCTAssertEqual(GLTFNames.sanitize("", fallback: "x", maxBytes: 64), "x")
+        XCTAssertEqual(GLTFNames.sanitize("ééé", fallback: "x", maxBytes: 5), "éé")
+    }
+
+    func testMutatedInputsNeverCrash() {
+        let seeds = [Self.demo, triangleWriter().glb(), DemoGLTF3D.gltf().prefix(4096)]
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next() -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(truncatingIfNeeded: state & 0x7fff_ffff)
+        }
+        var accepted = 0
+        for i in 0 ..< 600 {
+            var bytes = [UInt8](seeds[i % seeds.count])
+            for _ in 0 ..< 1 + next() % 8 {
+                let at = next() % bytes.count
+                switch next() % 4 {
+                case 0: bytes[at] ^= UInt8(1 << (next() % 8))
+                case 1: bytes[at] = UInt8(next() % 256)
+                case 2: bytes.removeSubrange(at ..< min(bytes.count, at + 1 + next() % 32))
+                default: bytes.insert(contentsOf: [0xFF, 0xFF, 0xFF, 0x7F], at: at)
+                }
+                if bytes.isEmpty { bytes = [0] }
+            }
+            if let p = try? GLTFImporter.payload(from: Data(bytes), options: .plugin) {
+                accepted += 1
+                XCTAssertNoThrow(try p.validate(limits: .plugin))
+            }
+        }
+        XCTAssertGreaterThan(accepted, 0)
+    }
+}

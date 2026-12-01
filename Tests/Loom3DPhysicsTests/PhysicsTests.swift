@@ -1,0 +1,714 @@
+import XCTest
+import simd
+@testable import Loom3DPhysics
+
+final class Loom3DPhysicsTests: XCTestCase {
+    func world(_ workers: Int = 1) -> P3World {
+        var d = P3WorldDef()
+        d.workers = workers
+        let w = P3World(d)
+        w.watchdog.enabled = false
+        return w
+    }
+
+    func run(_ w: P3World, _ steps: Int, hz: Float = 60) {
+        for _ in 0..<steps { w.step(1 / hz) }
+    }
+
+    func testFallingSphereRestsOnGround() {
+        let w = world()
+        P3Scenes.ground(w)
+        let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 3, 0)))
+        w.addShape(b, .sphere(radius: 0.5))
+        run(w, 180)
+        XCTAssertEqual(w.position(b).y, 0.5, accuracy: 0.02)
+        XCTAssertFalse(w.isAwake(b))
+    }
+
+    func testPreparedHeightRangesMatchRefitsAtSignedScaleAndTileEdges() {
+        let samples = P3HeightSamples((0..<(34 * 40)).map { Float(($0 * 31) % 113 - 56) / 5 }, columns: 34, rows: 40, step: 0.37)
+        let ranges = samples.patchHeightRanges()
+        XCTAssertEqual(ranges.count, 4)
+        let w = world()
+        let body = w.createBody(P3BodyDef(type: .static))
+        let patches = w.addHeightfield(body, samples: samples, cell: V3(-0.1, -2, 1.5), definition: P3ShapeDef(), initialRanges: ranges)
+        for id in patches {
+            let index = Int(w.shapes[id].poly)
+            let before = w.heightfields[index]!.bounds
+            w.refitHeightfield(id)
+            XCTAssertEqual(before, w.heightfields[index]!.bounds)
+        }
+    }
+
+    func testBoxSATUsesTheFirstEdgeOfEachParallelFamily() {
+        let box = P3HullBuilder.box(V3(2, 3, 4))
+        var directions = Set<V3>()
+        let representatives = box.edges.indices.filter { i in
+            let e = box.edges[i]
+            return directions.insert(simd_abs(box.verts[Int(e.v2)] - box.verts[Int(e.v1)])).inserted
+        }
+        XCTAssertEqual(representatives, (0..<3).map { P3HullBuilder.boxEdgeDirections[$0] })
+    }
+
+    func testHeightfieldTriangleMatchesGeneralSAT() {
+        let w = world()
+        let ground = w.createBody(P3BodyDef(type: .static))
+        let moving = w.createBody(P3BodyDef(type: .dynamic))
+        var random = P3Scenes.Random(0xAB12CD)
+        func vector(_ scale: Float) -> V3 {
+            V3(random.range(-scale, scale), random.range(-scale, scale), random.range(-scale, scale))
+        }
+        let hulls = [w.addShape(moving, .box(halfExtents: V3(0.3, 0.4, 0.2))),
+                     w.addShape(moving, .hull(points: (0..<15).map { _ in vector(0.5) }))]
+        let scratch = P3Scratch()
+        var contacts = 0
+        for offset in [V3.zero, V3(32, -4, 16), V3(8192, 0, 4096)] {
+            for width: Float in [0.01, 0.2, 1.25, 10, 100] {
+                let a = offset + V3(-width, 0, -width)
+                let b = offset + V3(-width, width * 0.7, width)
+                let c = offset + V3(width, -width * 0.2, -width)
+                let shape = w.addTriangle(ground, a, b, c, P3ShapeDef())
+                let triangle = w.polyView(w.shapes[shape].poly)
+                for id in hulls {
+                    let index = w.shapes[id].poly
+                    let hull = w.polyView(index)
+                    for _ in 0..<500 {
+                        let rotation = simd_quatf(angle: random.range(-3, 3), axis: simd_normalize(vector(1)))
+                        let xf = P3Transform(p: vector(0.5) - rotate(rotation, offset), q: rotation)
+                        var first = P3SatCache(), second = P3SatCache()
+                        let reference = P3Collide.polys(hull, triangle, xf, scratch, &first)
+                        let result = P3Collide.polys(hull, triangle, xf, scratch, &second, terrainHull: w.polys[index])
+                        guard reference.count == result.count else { return XCTFail("contact count at width \(width)") }
+                        if result.count == 0 { continue }
+                        contacts += 1
+                        XCTAssertEqual(reference.normal, result.normal)
+                        for i in 0..<result.count {
+                            XCTAssertEqual(reference.point(i).id, result.point(i).id)
+                            XCTAssertEqual(reference.point(i).p, result.point(i).p)
+                            XCTAssertEqual(reference.point(i).separation, result.point(i).separation)
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(contacts, 100)
+    }
+
+    func testRefittingHeightfieldPreservesNeighboursAndShapeIdentity() throws {
+        let world = world()
+        let body = world.createBody(P3BodyDef(type: .static))
+        let samples = P3HeightSamples(Array(repeating: 0, count: 194), columns: 97, rows: 2)
+        let ids = world.addHeightfield(body, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())
+        XCTAssertEqual(ids.count, 3)
+        func hit(_ x: Float) -> P3RayHit? { world.rayCastClosest(from: V3(x, 100, 0.4), to: V3(x, -1, 0.4)) }
+        for i in 0..<40 {
+            for k in [48, 49, 145, 146] { samples.setHeight(Float(i), at: k) }
+            world.refitHeightfield(ids[1])
+            let middle = try XCTUnwrap(hit(48.5))
+            XCTAssertEqual(middle.shape, ids[1])
+            XCTAssertEqual(middle.point.y, Float(i), accuracy: 0.0001)
+            XCTAssertEqual(try XCTUnwrap(hit(0.5)).point.y, 0, accuracy: 0.0001)
+            XCTAssertEqual(try XCTUnwrap(hit(80.5)).point.y, 0, accuracy: 0.0001)
+        }
+        XCTAssertEqual(world.polys.count, 0)
+        XCTAssertEqual(world.shapes.count, 3)
+        world.destroyBody(body)
+        XCTAssertNil(hit(48.5))
+        let reused = world.createBody(P3BodyDef(type: .static))
+        XCTAssertEqual(reused, body)
+        XCTAssertEqual(world.addHeightfield(reused, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef()).count, 3)
+        XCTAssertEqual(try XCTUnwrap(hit(48.5)).point.y, 39, accuracy: 0.0001)
+    }
+
+    func testHeightfieldCastsAcrossTilesAndAlongOuterEdges() throws {
+        let w = world()
+        let ground = w.createBody(P3BodyDef(type: .static, position: V3(-16, 1, -16)))
+        let columns = 36, rows = 37
+        let heights = (0..<(rows * columns)).map { Float($0 % columns) * 0.25 }
+        w.addShape(ground, .heightfield(heights: heights, rows: rows, columns: columns, cellSize: V3(repeating: 1)))
+        for x in [0, 32, columns - 1] {
+            for z in [0, 32, rows - 1] {
+                let p = V3(Float(x - 16), Float(x) * 0.25 + 1, Float(z - 16))
+                let dy = V3(0, 10, 0)
+                let hit = try XCTUnwrap(w.rayCastClosest(from: p + dy, to: p - dy))
+                XCTAssertEqual(hit.point.y, p.y, accuracy: 0.0001)
+            }
+        }
+        let direction = V3(32, -8, 32)
+        let center = V3(1, 5.25, 1)
+        let from = center - direction * 0.5
+        let ray = try XCTUnwrap(w.rayCastClosest(from: from, to: from + direction))
+        XCTAssertEqual(ray.fraction, 0.5, accuracy: 0.0001)
+        let normal = simd_normalize(V3(-0.25, 1, 0))
+        for (shape, support) in [(P3QueryShape.sphere(radius: 0.25), Float(0.25)),
+                                 (.capsule(halfHeight: 0.5, radius: 0.25), 0.25 + 0.5 * normal.y),
+                                 (.box(halfExtents: V3(repeating: 0.5)), 0.5 * (normal.y - normal.x))] {
+            let hit = try XCTUnwrap(w.shapeCast(shape, from: P3Transform(p: from), translation: direction))
+            XCTAssertEqual(hit.fraction, 0.5 + support / simd_dot(direction, normal), accuracy: 0.001)
+            XCTAssertGreaterThan(simd_dot(hit.normal, normal), 0.995)
+        }
+    }
+
+    func testHeightfieldVisitsOnlyTheSweptCellsAndBoundsEachPair() {
+        let side = P3HeightSamples.patchSide
+        let samples = P3HeightSamples(Array(repeating: 0, count: (side + 1) * (side + 1)), columns: side + 1, rows: side + 1)
+        var patch = P3HeightfieldPatch(samples: samples, x: 0..<side, z: 0..<side, cell: V3(repeating: 1))
+        patch.refit()
+        var ids = Set<UInt32>()
+        let box = P3AABB(lower: V3(repeating: -1_000), upper: V3(repeating: 1_000))
+        patch.visit(box) { _, _, _, id in XCTAssertTrue(ids.insert(id).inserted) }
+        XCTAssertEqual(ids.count, 2 * side * side)
+        ids.removeAll()
+        let start = P3AABB(lower: V3(0, -1, 0), upper: V3(0.1, 1, 0.1))
+        patch.visit(start, translation: V3(Float(side), 0, Float(side))) { _, _, _, id in ids.insert(id) }
+        XCTAssertTrue(ids.contains(0))
+        XCTAssertTrue(ids.contains(UInt32(2 * side * side - 1)))
+        XCTAssertLessThanOrEqual(ids.count, 6 * side)
+    }
+
+    func testHeightfieldMemoryAtTerrainCaps() {
+        for (cells, budget) in [(256, 5), (512, 15)] {
+            let w = world()
+            let ground = w.createBody(P3BodyDef(type: .static))
+            let before = w.memoryBytes
+            let samples = P3HeightSamples(Array(repeating: 0, count: (cells + 1) * (cells + 1)), columns: cells + 1, rows: cells + 1)
+            let patches = w.addHeightfield(ground, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())
+            XCTAssertEqual(patches.count, (cells / 32) * (cells / 32))
+            XCTAssertEqual(w.polys.count, 0)
+            XCTAssertEqual(w.moveBuffer.count, 0)
+            let bytes = w.memoryBytes - before
+            XCTAssertLessThan(bytes, budget << 20)
+            if ProcessInfo.processInfo.environment["LOOM_TERRAIN_BENCH"] != nil {
+                print("heightfield \(cells) cells/axis, \(patches.count) patches, \(bytes) bytes including shared samples")
+            }
+        }
+    }
+
+    func testNewAndRefittedTerrainWakesStationaryOverlappingProxies() {
+        let w = world()
+        let ball = w.createBody(P3BodyDef(type: .dynamic, position: V3(1, 0.5, 1)))
+        let sphere = w.addShape(ball, .sphere(radius: 0.5))
+        w.step(1 / 60)
+        w.sleep(ball)
+        let terrain = w.createBody(P3BodyDef(type: .static))
+        let samples = P3HeightSamples([0, 0, 2, 0, 0, 0, 0, 0, 0], columns: 3, rows: 3)
+        let patches = w.addHeightfield(terrain, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())
+        XCTAssertTrue(w.isAwake(ball))
+        XCTAssertEqual(w.moveBuffer.count, 1)
+        XCTAssertEqual(w.moveBuffer[0], sphere)
+        w.step(1 / 60)
+        XCTAssertGreaterThan(w.touchingContactCount, 0)
+        w.sleep(ball)
+        samples.setHeight(0.05, at: 4)
+        w.refitHeightfield(patches[0])
+        XCTAssertTrue(w.isAwake(ball))
+        XCTAssertEqual(w.moveBuffer.count, 1)
+        XCTAssertEqual(w.moveBuffer[0], sphere)
+    }
+
+    func testRecreatingStaticMeshesReusesTheirTriangleStorage() throws {
+        let w = world()
+        for height in 0..<8 {
+            let y = Float(height)
+            let body = w.createBody(P3BodyDef(type: .static))
+            let mesh = P3Geometry.mesh(vertices: [V3(0, y, 0), V3(0, y, 1), V3(1, y, 0)], indices: [0, 1, 2])
+            w.addShape(body, mesh)
+            let hit = try XCTUnwrap(w.rayCastClosest(from: V3(0.25, 9, 0.25), to: V3(0.25, -1, 0.25)))
+            XCTAssertEqual(hit.point.y, y, accuracy: 0.0001)
+            XCTAssertEqual(w.polys.count, 1)
+            XCTAssertEqual(w.polyVerts.count, 3)
+            w.destroyBody(body)
+        }
+    }
+
+    func testHeightfieldStackCCDAndDeterministicContacts() {
+        func simulate() -> [UInt32] {
+            let w = world()
+            let ground = w.createBody(P3BodyDef(type: .static))
+            w.addShape(ground, .heightfield(heights: Array(repeating: 1, count: 81), rows: 9, columns: 9, cellSize: V3(repeating: 1)))
+            let corners = [-0.5, 0.5].flatMap { x in [-0.5, 0.5].flatMap { y in [-0.5, 0.5].map { z in V3(Float(x), Float(y), Float(z)) } } }
+            let shapes: [P3Geometry] = [.box(halfExtents: V3(repeating: 0.5)), .hull(points: corners), .capsule(halfHeight: 0.25, radius: 0.25)]
+            var bodies: [Int32] = []
+            for (i, shape) in shapes.enumerated() {
+                let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(3.5, 1.51 + Float(i), 3.5)))
+                w.addShape(b, shape)
+                bodies.append(b)
+            }
+            var bullet = P3BodyDef(type: .dynamic, position: V3(5, 3, 5))
+            bullet.bullet = true
+            bullet.linearVelocity.y = -250
+            let ball = w.createBody(bullet)
+            w.addShape(ball, .sphere(radius: 0.2))
+            var trace: [UInt32] = []
+            for _ in 0..<240 {
+                w.step(1 / 60)
+                XCTAssertGreaterThan(w.position(ball).y, 1.15)
+                for i in 0..<w.contacts.count {
+                    let m = w.contacts[i].manifold
+                    for k in 0..<Int(m.count) {
+                        let pt = m.point(k)
+                        trace.append(contentsOf: [pt.id, pt.normalImpulse.bitPattern, pt.separation.bitPattern])
+                    }
+                }
+            }
+            for (i, b) in bodies.enumerated() { XCTAssertEqual(w.position(b).y, 1.5 + Float(i), accuracy: 0.05) }
+            XCTAssertEqual(w.position(ball).y, 1.2, accuracy: 0.02)
+            XCTAssertFalse(trace.isEmpty)
+            return trace
+        }
+        XCTAssertEqual(simulate(), simulate())
+    }
+
+    func testBoxTowerOf20Stands() {
+        let w = world()
+        P3Scenes.ground(w)
+        let boxes = P3Scenes.tower(w, height: 20)
+        run(w, 300)
+        for (i, b) in boxes.enumerated() {
+            let p = w.position(b)
+            XCTAssertEqual(p.y, 0.5 + Float(i), accuracy: 0.15)
+            XCTAssertLessThan(abs(p.x) + abs(p.z), 0.05)
+        }
+        XCTAssertTrue(w.isSleeping)
+    }
+
+    func testPyramidOf20RowsStands() {
+        let w = world()
+        P3Scenes.ground(w)
+        let boxes = P3Scenes.pyramid(w, rows: 20)
+        var start: [V3] = []
+        for b in boxes { start.append(w.position(b)) }
+        run(w, 240)
+        var worst: Float = 0
+        for (k, b) in boxes.enumerated() {
+            let d = w.position(b) - start[k]
+            worst = max(worst, max(abs(d.x), abs(d.z)))
+            XCTAssertEqual(w.position(b).y, start[k].y, accuracy: 0.15)
+        }
+        XCTAssertLessThan(worst, 0.05)
+        XCTAssertTrue(w.isSleeping)
+    }
+
+    func mixedPositions(workers: Int) -> [Float] {
+        var d = P3WorldDef()
+        d.workers = workers
+        d.parallelSolveBundles = 1
+        let w = P3World(d)
+        w.watchdog.enabled = false
+        P3Scenes.ground(w)
+        P3Scenes.walls(w, half: 4, height: 3)
+        let bodies = P3Scenes.mixed(w, count: 300, seed: 3)
+        run(w, 90)
+        var out: [Float] = []
+        for b in bodies {
+            let p = w.position(b), q = w.rotation(b).vector
+            out += [p.x, p.y, p.z, q.x, q.y, q.z, q.w]
+        }
+        return out
+    }
+
+    func testDeterminism() {
+        XCTAssertEqual(mixedPositions(workers: 1), mixedPositions(workers: 1))
+    }
+
+    func testSameResultForAnyThreadCount() {
+        let one = mixedPositions(workers: 1)
+        XCTAssertEqual(one, mixedPositions(workers: 2))
+        XCTAssertEqual(one, mixedPositions(workers: 4))
+    }
+
+    func energy(_ w: P3World, _ bodies: [Int32]) -> Float {
+        var e: Float = 0
+        for b in bodies {
+            let m = w.mass(b)
+            let v = w.linearVelocity(b)
+            e += 0.5 * m * simd_length_squared(v) + m * 9.81 * w.center(b).y
+        }
+        return e
+    }
+
+    func testEnergyNeverGrows() {
+        let w = world()
+        P3Scenes.ground(w)
+        var bodies: [Int32] = []
+        var rng = P3Scenes.Random(11)
+        for i in 0..<40 {
+            let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(rng.range(-3, 3), 1 + Float(i) * 0.6, rng.range(-3, 3))))
+            if i % 2 == 0 { w.addShape(b, .box(halfExtents: V3(0.3, 0.2, 0.4))) } else { w.addShape(b, .sphere(radius: 0.3)) }
+            bodies.append(b)
+        }
+        let e0 = energy(w, bodies)
+        var maxE = e0
+        for _ in 0..<240 {
+            w.step(1 / 60.0)
+            maxE = max(maxE, energy(w, bodies))
+        }
+        XCTAssertLessThanOrEqual(maxE, e0 * 1.01)
+        XCTAssertLessThan(energy(w, bodies), e0 * 0.9)
+    }
+
+    func testBouncingBallNeverGainsHeight() {
+        let w = world()
+        P3Scenes.ground(w)
+        let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 5, 0)))
+        w.addShape(b, .sphere(radius: 0.25), P3ShapeDef(restitution: 0.8))
+        var peak: Float = 0
+        var falling = true
+        var last: Float = 5
+        var peaks: [Float] = []
+        for _ in 0..<600 {
+            w.step(1 / 60.0)
+            let y = w.position(b).y
+            peak = max(peak, y)
+            if !falling && y < last { peaks.append(last); falling = true }
+            if falling && y > last { falling = false }
+            last = y
+        }
+        XCTAssertLessThanOrEqual(peak, 5.001)
+        XCTAssertGreaterThan(peaks.count, 2)
+        for k in 1..<peaks.count { XCTAssertLessThanOrEqual(peaks[k], peaks[k - 1] + 0.01) }
+    }
+
+    func testEveryShapeSettlesOnBoxAndMesh() {
+        for useMesh in [false, true] {
+            let w = world()
+            if useMesh {
+                let g = w.createBody(P3BodyDef(type: .static))
+                let v: [V3] = [V3(-10, 0, -10), V3(10, 0, -10), V3(10, 0, 10), V3(-10, 0, 10)]
+                XCTAssertGreaterThanOrEqual(w.addShape(g, .mesh(vertices: v, indices: [0, 2, 1, 0, 3, 2])), 0)
+            } else {
+                P3Scenes.ground(w)
+            }
+            var rng = P3Scenes.Random(5)
+            let shapes: [P3Geometry] = [.sphere(radius: 0.4), .box(halfExtents: V3(0.4, 0.3, 0.5)), .capsule(halfHeight: 0.3, radius: 0.2), .hull(points: P3Scenes.hullPoints(&rng, radius: 0.5))]
+            var bodies: [Int32] = []
+            for (i, g) in shapes.enumerated() {
+                let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(Float(i) * 2 - 3, 2, 0), rotation: simd_quatf(angle: 0.3, axis: V3(0, 0, 1))))
+                XCTAssertGreaterThanOrEqual(w.addShape(b, g), 0)
+                bodies.append(b)
+            }
+            run(w, 360)
+            for b in bodies {
+                XCTAssertGreaterThan(w.center(b).y, 0.1, "mesh \(useMesh)")
+                XCTAssertLessThan(w.center(b).y, 0.8, "mesh \(useMesh)")
+                XCTAssertLessThan(simd_length(w.linearVelocity(b)), 0.1, "mesh \(useMesh)")
+            }
+        }
+    }
+
+    func testBoxOnHeightfieldStays() {
+        let w = world()
+        _ = P3Scenes.heightfieldGround(w, cells: 16, size: 16)
+        let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0.3, 2, 0.2)))
+        w.addShape(b, .box(halfExtents: V3(0.4, 0.4, 0.4)))
+        run(w, 300)
+        XCTAssertGreaterThan(w.center(b).y, -0.6)
+        XCTAssertLessThan(w.center(b).y, 1.2)
+    }
+
+    func testBallJointPendulumKeepsLength() {
+        let w = world()
+        let anchor = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))
+        let bob = w.createBody(P3BodyDef(type: .dynamic, position: V3(2, 5, 0)))
+        w.addShape(bob, .sphere(radius: 0.2))
+        var jd = P3JointDef(type: .ball, bodyA: anchor, bodyB: bob)
+        jd.worldAnchor = V3(0, 5, 0)
+        XCTAssertGreaterThanOrEqual(w.createJoint(jd), 0)
+        var maxErr: Float = 0
+        for _ in 0..<300 {
+            w.step(1 / 60.0)
+            maxErr = max(maxErr, abs(simd_length(w.position(bob) - V3(0, 5, 0)) - 2))
+        }
+        XCTAssertLessThan(maxErr, 0.03)
+        XCTAssertLessThan(w.position(bob).y, 5)
+    }
+
+    func testHingeLimitAndMotor() {
+        let w = world()
+        let anchor = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))
+        let arm = w.createBody(P3BodyDef(type: .dynamic, position: V3(1, 5, 0)))
+        w.addShape(arm, .box(halfExtents: V3(1, 0.1, 0.1)))
+        var jd = P3JointDef(type: .hinge, bodyA: anchor, bodyB: arm)
+        jd.worldAnchor = V3(0, 5, 0)
+        jd.worldAxis = V3(0, 0, 1)
+        jd.enableLimit = true
+        jd.lower = -0.5
+        jd.upper = 0.5
+        let j = w.createJoint(jd)
+        var minAngle: Float = 0
+        for _ in 0..<240 {
+            w.step(1 / 60.0)
+            minAngle = min(minAngle, w.hingeAngle(j))
+            let axis = rotate(w.rotation(arm), V3(0, 0, 1))
+            XCTAssertGreaterThan(axis.z, 0.999)
+        }
+        XCTAssertEqual(minAngle, -0.5, accuracy: 0.05)
+        XCTAssertEqual(simd_length(w.center(arm) - V3(0, 5, 0)), 1, accuracy: 0.02)
+
+        let w2 = world()
+        let base = w2.createBody(P3BodyDef(type: .static))
+        let wheel = w2.createBody(P3BodyDef(type: .dynamic, position: V3(0, 3, 0)))
+        w2.addShape(wheel, .box(halfExtents: V3(0.5, 0.5, 0.1)))
+        var md = P3JointDef(type: .hinge, bodyA: base, bodyB: wheel)
+        md.worldAnchor = V3(0, 3, 0)
+        md.worldAxis = V3(0, 0, 1)
+        md.enableMotor = true
+        md.motorSpeed = 3
+        md.maxMotorForce = 1000
+        w2.createJoint(md)
+        run(w2, 120)
+        XCTAssertEqual(w2.angularVelocity(wheel).z, 3, accuracy: 0.05)
+        XCTAssertEqual(simd_length(w2.center(wheel) - V3(0, 3, 0)), 0, accuracy: 0.01)
+    }
+
+    func testFixedJointHoldsBodiesTogether() {
+        let w = world()
+        let a = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))
+        let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(1.5, 5, 0)))
+        w.addShape(b, .box(halfExtents: V3(0.5, 0.2, 0.2)))
+        var jd = P3JointDef(type: .fixed, bodyA: a, bodyB: b)
+        jd.worldAnchor = V3(1, 5, 0)
+        w.createJoint(jd)
+        run(w, 240)
+        XCTAssertEqual(w.position(b).y, 5, accuracy: 0.05)
+        XCTAssertGreaterThan(abs(w.rotation(b).real), 0.995)
+    }
+
+    func testSliderStaysOnAxisWithinLimits() {
+        let w = world()
+        let a = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))
+        let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 5, 0)))
+        w.addShape(b, .box(halfExtents: V3(0.2, 0.2, 0.2)))
+        var jd = P3JointDef(type: .slider, bodyA: a, bodyB: b)
+        jd.worldAnchor = V3(0, 5, 0)
+        jd.worldAxis = norm3(V3(1, -1, 0))
+        jd.enableLimit = true
+        jd.lower = -1
+        jd.upper = 2
+        let j = w.createJoint(jd)
+        w.setLinearVelocity(b, V3(0, 0, 3))
+        run(w, 240)
+        XCTAssertEqual(w.sliderTranslation(j), 2, accuracy: 0.05)
+        XCTAssertEqual(w.position(b).z, 0, accuracy: 0.02)
+        let expected = V3(0, 5, 0) + 2 * norm3(V3(1, -1, 0))
+        XCTAssertLessThan(simd_length(w.position(b) - expected), 0.06)
+    }
+
+    func testDistanceJointAndSpring() {
+        let w = world()
+        let a = w.createBody(P3BodyDef(type: .static, position: V3(0, 5, 0)))
+        let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 3, 1)))
+        w.addShape(b, .sphere(radius: 0.2))
+        var jd = P3JointDef(type: .distance, bodyA: a, bodyB: b)
+        jd.worldAnchor = V3(0, 5, 0)
+        jd.worldAnchorB = V3(0, 3, 1)
+        w.createJoint(jd)
+        let length = simd_length(V3(0, -2, 1))
+        var maxErr: Float = 0
+        for _ in 0..<240 {
+            w.step(1 / 60.0)
+            maxErr = max(maxErr, abs(simd_length(w.position(b) - V3(0, 5, 0)) - length))
+        }
+        XCTAssertLessThan(maxErr, 0.02)
+
+        let w2 = world()
+        w2.def.gravity = .zero
+        let s = w2.createBody(P3BodyDef(type: .static))
+        let m = w2.createBody(P3BodyDef(type: .dynamic, position: V3(3, 0, 0)))
+        w2.addShape(m, .sphere(radius: 0.2))
+        var sd = P3JointDef(type: .distance, bodyA: s, bodyB: m)
+        sd.worldAnchor = .zero
+        sd.worldAnchorB = V3(3, 0, 0)
+        sd.length = 2
+        sd.enableSpring = true
+        sd.hertz = 1
+        sd.dampingRatio = 0.1
+        w2.createJoint(sd)
+        var minX: Float = 10, maxX: Float = 0
+        for _ in 0..<120 {
+            w2.step(1 / 60.0)
+            minX = min(minX, w2.position(m).x)
+            maxX = max(maxX, w2.position(m).x)
+        }
+        XCTAssertLessThan(minX, 1.6)
+        XCTAssertGreaterThan(maxX, 2.9)
+        run(w2, 900)
+        XCTAssertEqual(w2.position(m).x, 2, accuracy: 0.1)
+    }
+
+    func testRayCastHitsClosest() {
+        let w = world()
+        P3Scenes.ground(w)
+        let near = w.createBody(P3BodyDef(type: .static, position: V3(0, 1, 3)))
+        w.addShape(near, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        let far = w.createBody(P3BodyDef(type: .static, position: V3(0, 1, 6)))
+        w.addShape(far, .sphere(radius: 0.5))
+        let cap = w.createBody(P3BodyDef(type: .static, position: V3(4, 1, 0)))
+        w.addShape(cap, .capsule(halfHeight: 0.5, radius: 0.25))
+        w.step(1 / 60.0)
+        let hit = w.rayCastClosest(from: V3(0, 1, 0), to: V3(0, 1, 10))
+        XCTAssertEqual(hit?.body, near)
+        XCTAssertEqual(hit?.point.z ?? 0, 2.5, accuracy: 1e-3)
+        XCTAssertEqual(hit?.normal.z ?? 0, -1, accuracy: 1e-3)
+        let down = w.rayCastClosest(from: V3(10, 5, 10), to: V3(10, -5, 10))
+        XCTAssertEqual(down?.point.y ?? 9, 0, accuracy: 1e-3)
+        let side = w.rayCastClosest(from: V3(0, 1.2, 0), to: V3(8, 1.2, 0))
+        XCTAssertEqual(side?.body, cap)
+        XCTAssertEqual(side?.point.x ?? 0, 3.75, accuracy: 1e-3)
+        XCTAssertNil(w.rayCastClosest(from: V3(0, 5, 0), to: V3(0, 9, 0)))
+    }
+
+    func testShapeCastAndOverlap() {
+        let w = world()
+        P3Scenes.ground(w)
+        let box = w.createBody(P3BodyDef(type: .static, position: V3(0, 0.5, 5)))
+        w.addShape(box, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        w.step(1 / 60.0)
+        let hit = w.shapeCast(.sphere(radius: 0.25), from: P3Transform(p: V3(0, 0.5, 0)), translation: V3(0, 0, 10))
+        XCTAssertEqual(hit?.body, box)
+        XCTAssertEqual(hit?.fraction ?? 0, 0.425, accuracy: 0.002)
+        let drop = w.shapeCast(.box(halfExtents: V3(0.5, 0.5, 0.5)), from: P3Transform(p: V3(10, 5, 10)), translation: V3(0, -10, 0))
+        XCTAssertEqual(drop?.fraction ?? 0, 0.45, accuracy: 0.002)
+        var found: [Int32] = []
+        w.overlap(.sphere(radius: 0.2), at: P3Transform(p: V3(0, 0.9, 5)), &found)
+        XCTAssertEqual(found.map { w.shapeBody($0) }, [box])
+        w.overlap(.sphere(radius: 0.2), at: P3Transform(p: V3(0, 3, 0)), &found)
+        XCTAssertTrue(found.isEmpty)
+    }
+
+    func testFastBodiesDoNotTunnel() {
+        let w = world()
+        let wall = w.createBody(P3BodyDef(type: .static, position: V3(0, 0, 10)))
+        w.addShape(wall, .box(halfExtents: V3(5, 5, 0.05)))
+        let tri = w.createBody(P3BodyDef(type: .static))
+        w.addShape(tri, .mesh(vertices: [V3(-5, -5, -10), V3(5, -5, -10), V3(0, 5, -10)], indices: [0, 1, 2]))
+        w.def.gravity = .zero
+        let ball = w.createBody(P3BodyDef(type: .dynamic, position: .zero))
+        w.addShape(ball, .sphere(radius: 0.1))
+        w.setLinearVelocity(ball, V3(0, 0, 300))
+        let box = w.createBody(P3BodyDef(type: .dynamic, position: V3(1, 0, 0)))
+        w.addShape(box, .box(halfExtents: V3(0.1, 0.1, 0.1)))
+        w.setLinearVelocity(box, V3(0, 0, -250))
+        for _ in 0..<60 {
+            w.step(1 / 60.0)
+            XCTAssertLessThan(w.position(ball).z, 10)
+            XCTAssertGreaterThan(w.position(box).z, -10)
+        }
+    }
+
+    func testContactAndSensorEvents() {
+        let w = world()
+        P3Scenes.ground(w)
+        let sensorBody = w.createBody(P3BodyDef(type: .static, position: V3(0, 2, 0)))
+        w.addShape(sensorBody, .box(halfExtents: V3(1, 0.5, 1)), P3ShapeDef(isSensor: true))
+        let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 4, 0)))
+        w.addShape(b, .sphere(radius: 0.3), P3ShapeDef(enableEvents: true))
+        var begins = 0, sensorBegins = 0, sensorEnds = 0
+        var speed: Float = 0
+        for _ in 0..<180 {
+            w.step(1 / 60.0)
+            for e in w.beginContactEvents { begins += 1; speed = max(speed, e.speed) }
+            sensorBegins += w.sensorBeginEventsList.count
+            sensorEnds += w.sensorEndEventsList.count
+        }
+        XCTAssertEqual(begins, 1)
+        XCTAssertGreaterThan(speed, 5)
+        XCTAssertEqual(sensorBegins, 1)
+        XCTAssertEqual(sensorEnds, 1)
+    }
+
+    func testIslandsSleepAndWake() {
+        let w = world()
+        P3Scenes.ground(w)
+        let a = P3Scenes.tower(w, height: 3, x: -3)
+        let b = P3Scenes.tower(w, height: 3, x: 3)
+        run(w, 120)
+        XCTAssertTrue(w.isSleeping)
+        w.applyLinearImpulse(a[0], V3(5, 0, 0))
+        w.step(1 / 60.0)
+        w.step(1 / 60.0)
+        XCTAssertTrue(w.isAwake(a[2]))
+        XCTAssertFalse(w.isAwake(b[0]))
+    }
+
+    func testNoAllocationsOnceWarm() {
+        for workers in [1, 4] {
+            var d = P3WorldDef()
+            d.workers = workers
+            d.parallelSolveBundles = 1
+            let w = P3World(d)
+            P3Scenes.ground(w)
+            _ = P3Scenes.pyramid(w, rows: 10)
+            P3Scenes.walls(w, half: 6, height: 2)
+            _ = P3Scenes.mixed(w, count: 60, seed: 9)
+            var jd = P3JointDef(type: .hinge, bodyA: 0, bodyB: 1)
+            jd.worldAnchor = w.position(1)
+            w.createJoint(jd)
+            run(w, 120)
+            var before = malloc_statistics_t()
+            malloc_zone_statistics(nil, &before)
+            run(w, 60)
+            var after = malloc_statistics_t()
+            malloc_zone_statistics(nil, &after)
+            XCTAssertLessThanOrEqual(Int(after.blocks_in_use) - Int(before.blocks_in_use), 0, "workers \(workers)")
+        }
+    }
+
+    func testLimitsAndWatchdog() {
+        var d = P3WorldDef()
+        d.limits = .untrusted
+        let w = P3World(d)
+        for _ in 0..<200 { XCTAssertGreaterThanOrEqual(w.createBody(P3BodyDef()), 0) }
+        XCTAssertEqual(w.createBody(P3BodyDef()), -1)
+        XCTAssertEqual(w.createBody(P3BodyDef(type: .dynamic, position: V3(.nan, 0, 0))), -1)
+        XCTAssertEqual(w.addShape(0, .sphere(radius: .infinity)), -1)
+        XCTAssertEqual(w.addShape(0, .hull(points: [V3(0, 0, 0), V3(1, 0, 0)])), -1)
+        w.setLinearVelocity(0, V3(.nan, 0, 0))
+        XCTAssertTrue(w.linearVelocity(0).x.isFinite)
+
+        let slow = P3World()
+        P3Scenes.ground(slow)
+        let b = slow.createBody(P3BodyDef(type: .dynamic, position: V3(0, 5, 0)))
+        slow.addShape(b, .sphere(radius: 0.5))
+        slow.watchdog.clock = { 100 }
+        for _ in 0..<59 { slow.step(1 / 60.0) }
+        XCTAssertFalse(slow.watchdog.paused)
+        slow.step(1 / 60.0)
+        XCTAssertTrue(slow.watchdog.paused)
+        let y = slow.position(b).y
+        slow.step(1 / 60.0)
+        XCTAssertEqual(slow.position(b).y, y)
+    }
+
+    func testDestroyBodyKeepsContactsConsistent() {
+        let w = world()
+        P3Scenes.ground(w)
+        let boxes = P3Scenes.tower(w, height: 5)
+        run(w, 30)
+        w.destroyBody(boxes[2])
+        run(w, 120)
+        XCTAssertEqual(w.position(boxes[4]).y, 3.5, accuracy: 0.2)
+        let again = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 8, 0)))
+        w.addShape(again, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        run(w, 180)
+        XCTAssertEqual(w.position(again).y, 4.5, accuracy: 0.2)
+        for i in 0..<w.contacts.count {
+            let c = w.contacts[i]
+            XCTAssertTrue(w.isValid(c.bodyA) && w.isValid(c.bodyB))
+        }
+    }
+
+    func testHullBuilderMassMatchesBox() {
+        let h = V3(0.5, 1, 1.5)
+        var pts: [V3] = []
+        for x in [-h.x, h.x] { for y in [-h.y, h.y] { for z in [-h.z, h.z] { pts.append(V3(x, y, z)) } } }
+        let hull = P3HullBuilder.hull(pts)!
+        XCTAssertEqual(hull.verts.count, 8)
+        XCTAssertEqual(hull.faces.count, 6)
+        XCTAssertEqual(hull.edges.count, 12)
+        let m = P3HullBuilder.mass(hull, density: 2)
+        let box = P3Mass.box(h, density: 2)
+        XCTAssertEqual(m.mass, box.mass, accuracy: 1e-3)
+        for k in 0..<3 { XCTAssertEqual(m.inertia[k][k], box.inertia[k][k], accuracy: 1e-3) }
+    }
+}

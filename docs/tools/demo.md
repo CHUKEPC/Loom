@@ -1,0 +1,47 @@
+# Loom Demo tools
+
+The Demo browser: the editor browser over `LoomGallery`, with a working page for every developer pane (properties, state, events, tree, journal, profile, preview settings, accessibility, store, sources, timers, bytecode, diagnostics, snapshots, record and replay, agent console). Read it to learn a pane by trying it, or to open the gallery from a host. The pages of examples are listed in [editor.md](editor.md#demo-gallery).
+
+```swift
+LoomEditorView.openDemo = {
+    _ = LoomEditorBrowserWindow.present(title: "Loom Demo", items: LoomGallery.browserItems(context: { context }, prelude: prelude, completion: LoomCompletionData()))
+}
+```
+
+The browser lives in `Sources/LoomTools/Gallery/`; a host opens it from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name. The sidebar’s **Developer tools** section contains a working page for every pane. The sidebar filter also searches those descriptions.
+
+| Pane | Demo page | Try it |
+|---|---|---|
+| Properties | Properties | Turn on Inspect and click the colored card. Check its frame and style, and look for the corresponding source selection. |
+| State | State | Click Increment, then edit `count` in the pane. Toggle the binding from either the pane or the preview. |
+| Events | Events | Click Increment or Clear count to watch the emitted event and arguments. |
+| Element tree | Element tree | Expand the tree and select a node. Toggle the details to see a conditional child appear. |
+| Journal | Journal | Click Increment and follow the ordered runtime state and event records. |
+| Profile | Profile | Click **Measure preview** to profile 500 lazy rows in a separate session. |
+| Preview settings | Preview settings | Use the toolbar for Day and Night. Choose a locale, switch RTL, and compare 1× and 2×. **Keys** shows localization keys, **Bounds** outlines rendered elements, and **Perf** shows the display-frame interval, latest update time and layer count plus the main-thread instructions for a sampled forced render. |
+| Accessibility | Accessibility | Read the native AX hierarchy and click the star to see its label change. |
+| Live store | Live store | Click **Write to store**, then set `tools.count` to a JSON number in the pane. The preview updates through `store.watch`. |
+| Sources & network | Sources & network | Change the clock interval and watch the source arguments and last slot value. On host data pages the pane also displays the host’s read limits. |
+| Timers & async | Timers & async | Schedule a timer and start an await. The pane shows pending work and can cancel it. |
+| Bytecode | Bytecode | Read the expression and action instructions and export or open a `.loomb` file. |
+| Diagnostics | Diagnostics | Select the fixed-frame padding warning and click **Apply quick fix** to replace padding with margin. A uniquely matched single-character view or modifier typo also offers a fix. |
+| Snapshots | Snapshots | Capture the card, use that capture as the golden, and change its color. Capture again and compare. Goldens can also be loaded from PNG. |
+| Record & replay | Record & replay | Record two increments, stop, and replay. **Export test** writes a `.test.loom` next to the matching `.loom` document. Run it with `loomc test`. |
+| Agent console | Agent console | Run `loom_docs` with `{}` to list topics, then try `{"topic":"language"}`. **Use source** fills in the current editor source for commands such as `loom_check`. |
+
+The locale control uses the host’s translations where available. RTL sets native layout direction and the example switches its leading and trailing content explicitly. Other Loom documents can adapt their content with a `loomDemoRTL` Boolean state slot. The raster-scale control changes the preview’s layout and raster scale and the pixel dimensions of snapshots.
+
+Snapshot comparison covers the Loom preview’s rendered layers. GPU-only and hosted surfaces may need a window capture. Recordings capture identified taps, scrolling, supported keys, and edits to identified nonsecure bound fields. They replay the interaction sequence from its recorded state. Timing-dependent workflows may need explicit scenario data and `advance()` in the exported test.
+
+## Page switching
+
+The browser keeps the four most recently used editors warm, including their text selection, runtime, scroll position and rendered preview. It keeps up to 16 recent successful compilations per browser. Edits invalidate the compiled entry and retain the draft for the life of the window. A cold browser page compiles on a background worker while the current preview remains visible. The compiler reuses the parsed prelude when its source matches. An unsuccessful edit leaves the warm editor’s last working preview in place.
+
+Inactive pages stop live source subscriptions and cancel timers and awaits. Returning to a warm page restarts its sources with the retained runtime. A host can invalidate the Demo cache when its data changes, for example when the signed-in account changes.
+
+## Rules and pitfalls
+
+- Gallery documents compile at app trust with the host's libraries; an example that works there may need grants or a higher trust than a plugin gets ([security.md](../security.md)).
+- Snapshot comparison covers Loom layers only; GPU surfaces and hosted media need a window capture.
+- Recordings capture only elements with an `.id`, and never secure fields. Timed flows need scenario data and `advance()` in the exported test.
+- A page that is not warm stops its sources, timers and awaits; state that depends on a running source restarts when you return.

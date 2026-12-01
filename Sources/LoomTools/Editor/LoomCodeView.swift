@@ -1,0 +1,1224 @@
+import AppKit
+import LoomCompiler
+@_spi(LoomTools) import LoomUI
+
+struct EditorPalette {
+    let text, keyword, view, string, number, comment, enumCase, binding, symbol: NSColor
+
+    static func current(dark: Bool) -> EditorPalette {
+        func c(_ hex: UInt32) -> NSColor { EditorDesign.color(hex) }
+        return dark
+            ? EditorPalette(text: c(0xE5E9F0), keyword: c(0xF472B6), view: c(0x67D8FF), string: c(0xFF8E7A), number: c(0xE9D27B), comment: c(0x707D8F), enumCase: c(0xC099FF), binding: c(0xFFB463), symbol: c(0x8E9BB0))
+            : EditorPalette(text: c(0x1B1F27), keyword: c(0xA626A4), view: c(0x0E6BA8), string: c(0xC43326), number: c(0x175CD3), comment: c(0x7B8794), enumCase: c(0x6D28D9), binding: c(0xB45309), symbol: c(0x52606D))
+    }
+
+    func color(_ kind: LoomToken.Kind) -> NSColor {
+        switch kind {
+        case .keyword: return keyword
+        case .view: return view
+        case .string, .interpolation: return string
+        case .number: return number
+        case .comment: return comment
+        case .enumCase: return enumCase
+        case .binding: return binding
+        case .symbol: return symbol
+        case .identifier: return text
+        }
+    }
+}
+
+struct CodeDiagnosticMark: Equatable {
+    let line: Int
+    let column: Int
+    let range: NSRange
+    let message: String
+    let isError: Bool
+    let hasQuickFix: Bool
+}
+
+struct LineOffsetIndex {
+    private(set) var starts: [Int] = [0]
+    private(set) var totalLength = 0
+
+    var lineCount: Int { starts.count }
+
+    mutating func rebuild(_ text: String) {
+        let utf16 = text.utf16
+        totalLength = utf16.count
+        starts.removeAll(keepingCapacity: true)
+        starts.append(0)
+        var offset = 0
+        for codeUnit in utf16 {
+            offset += 1
+            if codeUnit == 10 {
+                starts.append(offset)
+            }
+        }
+    }
+
+    mutating func applyEdit(range: NSRange, replacement: String, newLength: Int) {
+        if !replacement.utf16.contains(10), totalLength - range.length + replacement.utf16.count == newLength {
+            let lineIndex = line(forOffset: range.location) - 1
+            let nextStart = lineIndex + 1 < starts.count ? starts[lineIndex + 1] : totalLength + 1
+            if NSMaxRange(range) < nextStart {
+                let delta = replacement.utf16.count - range.length
+                totalLength = newLength
+                if delta != 0, lineIndex + 1 < starts.count {
+                    for i in (lineIndex + 1)..<starts.count {
+                        starts[i] += delta
+                    }
+                }
+                return
+            }
+        }
+        totalLength = newLength
+    }
+
+    func line(forOffset offset: Int) -> Int {
+        guard !starts.isEmpty else { return 1 }
+        let clamped = max(0, min(offset, totalLength))
+        var low = 0
+        var high = starts.count - 1
+        while low < high {
+            let mid = (low + high + 1) >> 1
+            if starts[mid] <= clamped {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        return low + 1
+    }
+
+    func lineAndColumn(forOffset offset: Int) -> (line: Int, column: Int) {
+        let lineNum = line(forOffset: offset)
+        let start = starts[min(lineNum - 1, starts.count - 1)]
+        return (lineNum, max(1, offset - start + 1))
+    }
+
+    func offset(forLine line: Int) -> Int {
+        guard !starts.isEmpty else { return 0 }
+        let idx = max(0, min(line - 1, starts.count - 1))
+        return starts[idx]
+    }
+}
+
+enum LoomCodeInlineColor: Equatable {
+    case token(String)
+    case hex(String)
+}
+
+private enum LoomCodeLineScanner {
+    private static let colorModifiers: [[UInt8]] = [
+        Array("color".utf8),
+        Array("background".utf8),
+        Array("fill".utf8),
+        Array("tint".utf8),
+        Array("border".utf8),
+    ]
+    private static let colorKeyword: [UInt8] = Array("color".utf8)
+    private static let imageCallNames: [[UInt8]] = [
+        Array("Image".utf8),
+        Array("RowIcon".utf8),
+    ]
+    private static let nameKeyword: [UInt8] = Array("name".utf8)
+
+    static func colorTokens(in line: String, limit: Int) -> [LoomCodeInlineColor] {
+        guard limit > 0, !line.isEmpty else { return [] }
+        let utf8 = line.utf8
+        let end = utf8.endIndex
+        var result: [LoomCodeInlineColor] = []
+        var cur = utf8.startIndex
+        while cur < end && result.count < limit {
+            switch utf8[cur] {
+            case 46:
+                if let (name, next) = scanModifierColor(in: line, utf8: utf8, from: cur) {
+                    result.append(.token(name))
+                    cur = next
+                    continue
+                }
+            case 99:
+                if let (name, next) = scanNamedColor(in: line, utf8: utf8, from: cur) {
+                    result.append(.token(name))
+                    cur = next
+                    continue
+                }
+            case 34:
+                if let (hex, next) = scanHexLiteral(in: utf8, from: cur) {
+                    result.append(.hex(hex))
+                    cur = next
+                    continue
+                }
+            default:
+                break
+            }
+            utf8.formIndex(after: &cur)
+        }
+        return result
+    }
+
+    static func imageCalls(in line: String, limit: Int) -> [String] {
+        guard limit > 0, !line.isEmpty else { return [] }
+        let utf8 = line.utf8
+        let end = utf8.endIndex
+        var result: [String] = []
+        var cur = utf8.startIndex
+        while cur < end && result.count < limit {
+            let byte = utf8[cur]
+            if (byte == 73 || byte == 82), let (name, next) = scanImageCall(in: line, utf8: utf8, from: cur) {
+                result.append(name)
+                cur = next
+                continue
+            }
+            utf8.formIndex(after: &cur)
+        }
+        return result
+    }
+
+    private static func matchBytes(_ target: [UInt8], in utf8: String.UTF8View, at start: String.UTF8View.Index) -> String.UTF8View.Index? {
+        var cur = start
+        let end = utf8.endIndex
+        for expected in target {
+            guard cur < end, utf8[cur] == expected else { return nil }
+            utf8.formIndex(after: &cur)
+        }
+        return cur
+    }
+
+    private static func skipWhitespace(in text: String, utf8: String.UTF8View, from start: String.UTF8View.Index) -> String.UTF8View.Index {
+        var cur = start
+        let end = utf8.endIndex
+        while cur < end {
+            let byte = utf8[cur]
+            if byte == 32 || (byte >= 9 && byte <= 13) {
+                utf8.formIndex(after: &cur)
+                continue
+            }
+            if byte >= 128, let scalarIdx = cur.samePosition(in: text.unicodeScalars),
+               text.unicodeScalars[scalarIdx].properties.isWhitespace {
+                let nextScalar = text.unicodeScalars.index(after: scalarIdx)
+                cur = nextScalar.samePosition(in: utf8) ?? end
+                continue
+            }
+            break
+        }
+        return cur
+    }
+
+    private static func isIdentifierStart(_ byte: UInt8) -> Bool {
+        (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+    }
+
+    private static func isIdentifierContinue(_ byte: UInt8) -> Bool {
+        isIdentifierStart(byte) || (byte >= 48 && byte <= 57) || byte == 95
+    }
+
+    private static func isHexDigit(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
+    }
+
+    private static func scanIdentifier(in utf8: String.UTF8View, from start: String.UTF8View.Index) -> (String, String.UTF8View.Index)? {
+        let end = utf8.endIndex
+        guard start < end, isIdentifierStart(utf8[start]) else { return nil }
+        var cur = utf8.index(after: start)
+        while cur < end, isIdentifierContinue(utf8[cur]) {
+            utf8.formIndex(after: &cur)
+        }
+        return (String(decoding: utf8[start..<cur], as: UTF8.self), cur)
+    }
+
+    private static func scanModifierColor(in text: String, utf8: String.UTF8View, from dotIdx: String.UTF8View.Index) -> (String, String.UTF8View.Index)? {
+        let end = utf8.endIndex
+        let afterDot = utf8.index(after: dotIdx)
+        var afterName: String.UTF8View.Index?
+        for modifier in colorModifiers {
+            if let matched = matchBytes(modifier, in: utf8, at: afterDot) {
+                afterName = matched
+                break
+            }
+        }
+        guard let afterName else { return nil }
+        let openParen = skipWhitespace(in: text, utf8: utf8, from: afterName)
+        guard openParen < end, utf8[openParen] == 40 else { return nil }
+        var cur = utf8.index(after: openParen)
+        while cur < end {
+            let byte = utf8[cur]
+            if byte == 41 || byte == 10 { return nil }
+            if byte == 46 {
+                let identStart = utf8.index(after: cur)
+                if let match = scanIdentifier(in: utf8, from: identStart) {
+                    return match
+                }
+            }
+            utf8.formIndex(after: &cur)
+        }
+        return nil
+    }
+
+    private static func scanNamedColor(in text: String, utf8: String.UTF8View, from start: String.UTF8View.Index) -> (String, String.UTF8View.Index)? {
+        let end = utf8.endIndex
+        guard let afterColor = matchBytes(colorKeyword, in: utf8, at: start) else { return nil }
+        let colonIdx = skipWhitespace(in: text, utf8: utf8, from: afterColor)
+        guard colonIdx < end, utf8[colonIdx] == 58 else { return nil }
+        let dotIdx = skipWhitespace(in: text, utf8: utf8, from: utf8.index(after: colonIdx))
+        guard dotIdx < end, utf8[dotIdx] == 46 else { return nil }
+        return scanIdentifier(in: utf8, from: utf8.index(after: dotIdx))
+    }
+
+    private static func scanHexLiteral(in utf8: String.UTF8View, from quoteIdx: String.UTF8View.Index) -> (String, String.UTF8View.Index)? {
+        let end = utf8.endIndex
+        let hashIdx = utf8.index(after: quoteIdx)
+        guard hashIdx < end, utf8[hashIdx] == 35 else { return nil }
+        var cur = utf8.index(after: hashIdx)
+        var digits = 0
+        while cur < end, isHexDigit(utf8[cur]) {
+            digits += 1
+            if digits > 8 { return nil }
+            utf8.formIndex(after: &cur)
+        }
+        guard (digits == 6 || digits == 8), cur < end, utf8[cur] == 34 else { return nil }
+        return (String(decoding: utf8[hashIdx..<cur], as: UTF8.self), utf8.index(after: cur))
+    }
+
+    private static func scanImageCall(in text: String, utf8: String.UTF8View, from start: String.UTF8View.Index) -> (String, String.UTF8View.Index)? {
+        let end = utf8.endIndex
+        var afterName: String.UTF8View.Index?
+        for callName in imageCallNames {
+            if let matched = matchBytes(callName, in: utf8, at: start) {
+                afterName = matched
+                break
+            }
+        }
+        guard let afterName else { return nil }
+        let openParen = skipWhitespace(in: text, utf8: utf8, from: afterName)
+        guard openParen < end, utf8[openParen] == 40 else { return nil }
+        var cur = skipWhitespace(in: text, utf8: utf8, from: utf8.index(after: openParen))
+        if let afterLabel = matchBytes(nameKeyword, in: utf8, at: cur) {
+            let colonIdx = skipWhitespace(in: text, utf8: utf8, from: afterLabel)
+            if colonIdx < end, utf8[colonIdx] == 58 {
+                cur = skipWhitespace(in: text, utf8: utf8, from: utf8.index(after: colonIdx))
+            }
+        }
+        guard cur < end, utf8[cur] == 34 else { return nil }
+        let valueStart = utf8.index(after: cur)
+        cur = valueStart
+        while cur < end {
+            let byte = utf8[cur]
+            if byte == 34 {
+                guard cur > valueStart else { return nil }
+                return (String(decoding: utf8[valueStart..<cur], as: UTF8.self), utf8.index(after: cur))
+            }
+            if byte == 10 || byte == 92 { return nil }
+            utf8.formIndex(after: &cur)
+        }
+        return nil
+    }
+}
+
+final class LoomCodeTextView: NSTextView {
+    var completionProvider: ((String, Int) -> (NSRange, [LoomCompletionItem]))?
+    var signatureProvider: ((String, Int) -> LoomSignatureHelp?)?
+    var docProvider: ((String, Int) -> (NSRange, LoomDocEntry)?)?
+    var themeProvider: (() -> LoomTheme)?
+    var imageResolver: ((String) -> NSImage?)?
+    var onSave: (() -> Void)?
+    var onFormat: (() -> Void)?
+    var onToggleLibrary: (() -> Void)?
+    var onJumpToRange: ((NSRange) -> Void)?
+    var onJumpToDoc: ((LoomDocEntry) -> Void)?
+    var onKeyCommand: ((NSEvent) -> Bool)?
+    let popup = CompletionPopup()
+    let docPopover = DocPopover()
+    let signaturePopover = SignatureHelpPopover()
+    var lineIndex = LineOffsetIndex()
+    var diagnosticMarks: [CodeDiagnosticMark] = [] {
+        didSet {
+            if diagnosticMarks != oldValue { needsDisplay = true }
+        }
+    }
+    private var suppressCompletion = false
+    private var hoverTracking: NSTrackingArea?
+    private var pendingHover: DispatchWorkItem?
+    private var hoveredRange: NSRange?
+    private var linkHighlightRange: NSRange?
+    private var matchedBrackets: (Int, Int)?
+    private var imagePreviewCache: [String: NSImage] = [:]
+    private var lastCacheDark: Bool?
+
+    static let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}"]
+    static let closers: Set<Character> = [")", "]", "}"]
+    private static let openToCloseUTF16: [unichar: unichar] = [40: 41, 91: 93, 123: 125]
+    private static let closeToOpenUTF16: [unichar: unichar] = [41: 40, 93: 91, 125: 123]
+
+    deinit {
+        pendingHover?.cancel()
+        popup.hide()
+        docPopover.hide()
+        signaturePopover.hide()
+    }
+
+    var isDarkAppearance: Bool { effectiveAppearance.loomIsDark }
+
+    static func codeFont() -> NSFont {
+        NSFont.loomMonospaced(ofSize: 12.5, weight: .regular)
+    }
+
+    static func codeParagraphStyle() -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = 19
+        style.maximumLineHeight = 19
+        return style
+    }
+
+    func configure() {
+        popup.onAccept = { [weak self] item in self?.accept(item) }
+        setAccessibilityRole(.textArea)
+        setAccessibilityLabel("Loom code editor")
+        setAccessibilityIdentifier("editor.code")
+        applyEditorAppearance()
+    }
+
+    func applyEditorAppearance() {
+        let dark = isDarkAppearance
+        backgroundColor = EditorDesign.editorBackground(dark: dark)
+        insertionPointColor = EditorDesign.accent(dark: dark)
+        selectedTextAttributes = [
+            .backgroundColor: EditorDesign.accent(dark: dark).withAlphaComponent(dark ? 0.30 : 0.18),
+        ]
+        if lastCacheDark != dark {
+            lastCacheDark = dark
+            imagePreviewCache.removeAll()
+        }
+        needsDisplay = true
+    }
+
+    @available(macOS 10.14, *)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyEditorAppearance()
+    }
+
+    func rebuildLineIndex() {
+        lineIndex.rebuild(string)
+    }
+
+    func updateBracketMatch() {
+        let next = findMatchingBrackets()
+        if next?.0 != matchedBrackets?.0 || next?.1 != matchedBrackets?.1 {
+            matchedBrackets = next
+            needsDisplay = true
+        }
+    }
+
+    static func scanInlineColorTokens(in lineText: String, limit: Int = 3) -> [LoomCodeInlineColor] {
+        LoomCodeLineScanner.colorTokens(in: lineText, limit: limit)
+    }
+
+    static func scanInlineImageCalls(in lineText: String, limit: Int = 2) -> [String] {
+        LoomCodeLineScanner.imageCalls(in: lineText, limit: limit)
+    }
+
+    func findMatchingBrackets() -> (Int, Int)? {
+        let sel = selectedRange()
+        guard sel.length == 0 else { return nil }
+        let ns = string as NSString
+        let len = ns.length
+        guard len > 1 else { return nil }
+        let candidates = [sel.location - 1, sel.location].filter { $0 >= 0 && $0 < len }
+        let maxScan = 4096
+        for idx in candidates {
+            let ch = ns.character(at: idx)
+            if let close = Self.openToCloseUTF16[ch] {
+                var depth = 1
+                let limit = min(len, idx + maxScan)
+                var i = idx + 1
+                while i < limit {
+                    let cur = ns.character(at: i)
+                    if cur == ch { depth += 1 }
+                    else if cur == close {
+                        depth -= 1
+                        if depth == 0 { return (idx, i) }
+                    }
+                    i += 1
+                }
+            } else if let open = Self.closeToOpenUTF16[ch] {
+                var depth = 1
+                let limit = max(0, idx - maxScan)
+                var i = idx - 1
+                while i >= limit {
+                    let cur = ns.character(at: i)
+                    if cur == ch { depth += 1 }
+                    else if cur == open {
+                        depth -= 1
+                        if depth == 0 { return (i, idx) }
+                    }
+                    i -= 1
+                }
+            }
+        }
+        return nil
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let lm = layoutManager, let tc = textContainer else { return }
+        let dark = isDarkAppearance
+        let sel = selectedRange()
+        if sel.length == 0, let line = lineRect(at: sel.location) {
+            let band = NSRect(x: 0, y: line.minY, width: bounds.width, height: line.height)
+            if band.intersects(rect) {
+                EditorDesign.currentLine(dark: dark).setFill()
+                band.fill()
+            }
+        }
+        let nsLen = (string as NSString).length
+        if let pair = matchedBrackets, pair.0 < nsLen, pair.1 < nsLen {
+            let fill = EditorDesign.bracketFill(dark: dark)
+            let stroke = EditorDesign.bracketBorder(dark: dark)
+            for pos in [pair.0, pair.1] {
+                let glyph = lm.glyphIndexForCharacter(at: pos)
+                if glyph < lm.numberOfGlyphs {
+                    var box = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc)
+                    box.origin.x += textContainerOrigin.x
+                    box.origin.y += textContainerOrigin.y
+                    if box.intersects(rect) {
+                        let rounded = box.insetBy(dx: -1, dy: 1)
+                        let path = NSBezierPath(roundedRect: rounded, xRadius: 3, yRadius: 3)
+                        fill.setFill()
+                        path.fill()
+                        stroke.setStroke()
+                        path.lineWidth = 1
+                        path.stroke()
+                    }
+                }
+            }
+        }
+        drawDiagnosticSquiggles(in: rect, lm: lm, tc: tc, dark: dark)
+    }
+
+    private func drawDiagnosticSquiggles(in rect: NSRect, lm: NSLayoutManager, tc: NSTextContainer, dark: Bool) {
+        guard !popup.isVisible, !diagnosticMarks.isEmpty else { return }
+        let length = (string as NSString).length
+        for mark in diagnosticMarks {
+            guard mark.range.location >= 0, mark.range.location < length else { continue }
+            let clamped = NSRange(location: mark.range.location, length: max(1, min(mark.range.length, length - mark.range.location)))
+            let glyphRange = lm.glyphRange(forCharacterRange: clamped, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { continue }
+            var box = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
+            box.origin.x += textContainerOrigin.x
+            box.origin.y += textContainerOrigin.y
+            let waveRect = NSRect(x: box.minX, y: box.maxY - 3, width: max(10, box.width), height: 4)
+            guard waveRect.intersects(rect) else { continue }
+            let color = mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+            color.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 1.25
+            let step: CGFloat = 3.0
+            let amp: CGFloat = 1.5
+            let baseY = box.maxY - 1.5
+            var x = box.minX
+            var up = true
+            path.move(to: NSPoint(x: x, y: baseY))
+            while x < box.maxX {
+                let nextX = min(box.maxX, x + step)
+                path.line(to: NSPoint(x: nextX, y: baseY + (up ? -amp : amp)))
+                up.toggle()
+                x = nextX
+            }
+            path.stroke()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawInlineDecorations(in: dirtyRect)
+    }
+
+    private func drawInlineDecorations(in dirtyRect: NSRect) {
+        guard let lm = layoutManager, let tc = textContainer else { return }
+        let ns = string as NSString
+        guard ns.length > 0 else { return }
+        let dark = isDarkAppearance
+        let visibleGlyphs = lm.glyphRange(forBoundingRect: dirtyRect, in: tc)
+        guard visibleGlyphs.length > 0 else { return }
+        let visibleChars = lm.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        let theme = themeProvider?() ?? (dark ? .dark : .light)
+
+        var diagnosticsByLine: [Int: CodeDiagnosticMark] = [:]
+        if !popup.isVisible {
+            for mark in diagnosticMarks where mark.line > 0 {
+                if let existing = diagnosticsByLine[mark.line] {
+                    if !existing.isError && mark.isError { diagnosticsByLine[mark.line] = mark }
+                } else {
+                    diagnosticsByLine[mark.line] = mark
+                }
+            }
+        }
+
+        var offset = ns.lineRange(for: NSRange(location: visibleChars.location, length: 0)).location
+        let maxOffset = min(ns.length, NSMaxRange(visibleChars))
+        while offset < maxOffset {
+            let lineRange = ns.lineRange(for: NSRange(location: offset, length: 0))
+            let lineText = ns.substring(with: lineRange)
+            let lineNumber = lineIndex.line(forOffset: lineRange.location)
+            let contentEnd = lineRange.location + lineText.trimmingCharacters(in: .newlines).utf16.count
+            let endChar = max(lineRange.location, min(contentEnd > 0 ? contentEnd - 1 : lineRange.location, ns.length - 1))
+            let endGlyph = lm.glyphIndexForCharacter(at: endChar)
+            var used = lm.lineFragmentUsedRect(forGlyphAt: endGlyph, effectiveRange: nil)
+            used.origin.x += textContainerOrigin.x
+            used.origin.y += textContainerOrigin.y
+            var cursorX = used.maxX + 12
+
+            var swatches: [(NSColor, String)] = []
+            for token in Self.scanInlineColorTokens(in: lineText) {
+                switch token {
+                case let .token(name):
+                    if let cg = theme.colors[name], let c = NSColor(cgColor: cg) {
+                        swatches.append((c, "." + name))
+                    }
+                case let .hex(hex):
+                    if let c = EditorDesign.parseHexColor(hex) {
+                        swatches.append((c, hex))
+                    }
+                }
+            }
+            for (swatchColor, _) in swatches {
+                guard cursorX + 14 < bounds.width - 12 else { break }
+                let box = NSRect(x: cursorX, y: used.midY - 5.5, width: 11, height: 11)
+                let path = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+                swatchColor.setFill()
+                path.fill()
+                NSColor.labelColor.withAlphaComponent(dark ? 0.35 : 0.22).setStroke()
+                path.lineWidth = 0.75
+                path.stroke()
+                cursorX += 15
+            }
+
+            for name in Self.scanInlineImageCalls(in: lineText) {
+                guard cursorX + 18 < bounds.width - 12 else { break }
+                if let preview = resolvePreviewImage(name, dark: dark) {
+                    let pill = NSRect(x: cursorX, y: used.midY - 7.5, width: 17, height: 15)
+                    let bg = NSBezierPath(roundedRect: pill, xRadius: 3.5, yRadius: 3.5)
+                    EditorDesign.surface(dark: dark).setFill()
+                    bg.fill()
+                    EditorDesign.separator(dark: dark).setStroke()
+                    bg.lineWidth = 0.75
+                    bg.stroke()
+                    preview.draw(in: pill.insetBy(dx: 2.5, dy: 1.5))
+                    cursorX += 21
+                }
+            }
+
+            if let mark = diagnosticsByLine[lineNumber], cursorX + 48 < bounds.width - 8 {
+                let tint = mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+                let glyph = mark.isError ? "⊗" : "▲"
+                let maxWidth = bounds.width - cursorX - 10
+                let labelText = "\(glyph) \(mark.message)" as NSString
+                let para = NSMutableParagraphStyle()
+                para.lineBreakMode = .byTruncatingTail
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+                    .foregroundColor: tint,
+                    .paragraphStyle: para,
+                ]
+                let measured = labelText.size(withAttributes: attrs)
+                let pillWidth = min(maxWidth, measured.width + 14)
+                let pill = NSRect(x: cursorX, y: used.midY - 8, width: pillWidth, height: 16)
+                let path = NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4)
+                tint.withAlphaComponent(dark ? 0.16 : 0.11).setFill()
+                path.fill()
+                tint.withAlphaComponent(dark ? 0.35 : 0.25).setStroke()
+                path.lineWidth = 0.75
+                path.stroke()
+                labelText.draw(in: NSRect(x: pill.minX + 7, y: pill.minY + 1.5, width: pill.width - 14, height: 14), withAttributes: attrs)
+            }
+
+            let next = NSMaxRange(lineRange)
+            if next <= offset { break }
+            offset = next
+        }
+    }
+
+    private func resolvePreviewImage(_ rawName: String, dark: Bool) -> NSImage? {
+        let name = rawName.hasPrefix("sf:") ? String(rawName.dropFirst(3)) : rawName
+        if let cached = imagePreviewCache[name] { return cached }
+        var resolved: NSImage?
+        if let custom = imageResolver?(rawName) ?? imageResolver?(name) {
+            resolved = custom
+        } else if let themeImg = themeProvider?().images?(name) {
+            resolved = NSImage(cgImage: themeImg, size: NSSize(width: themeImg.width, height: themeImg.height))
+        } else if #available(macOS 11.0, *), !name.isEmpty,
+                  name.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 }),
+                  let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil) {
+            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            let configured = sym.withSymbolConfiguration(config) ?? sym
+            let tinted = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+                EditorDesign.text(dark: dark).set()
+                configured.draw(in: rect)
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+            resolved = tinted
+        }
+        if let resolved {
+            if imagePreviewCache.count >= 128 { imagePreviewCache.removeAll() }
+            imagePreviewCache[name] = resolved
+        }
+        return resolved
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = hoverTracking { removeTrackingArea(t) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTracking = area
+    }
+
+    private func char(at index: Int) -> Character? {
+        let ns = string as NSString
+        guard index >= 0, index < ns.length, let scalar = Unicode.Scalar(ns.character(at: index)) else { return nil }
+        return Character(scalar)
+    }
+
+    private func characterOffset(at windowPoint: NSPoint) -> Int? {
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        let viewPoint = convert(windowPoint, from: nil)
+        let containerPoint = NSPoint(x: viewPoint.x - textContainerOrigin.x, y: viewPoint.y - textContainerOrigin.y)
+        guard containerPoint.x >= 0, containerPoint.y >= 0 else { return nil }
+        let glyphIndex = lm.glyphIndex(for: containerPoint, in: tc, fractionOfDistanceThroughGlyph: nil)
+        guard glyphIndex < lm.numberOfGlyphs else { return nil }
+        let glyphRect = lm.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: tc)
+        guard glyphRect.insetBy(dx: -4, dy: -2).contains(containerPoint) else { return nil }
+        let charIndex = lm.characterIndexForGlyph(at: glyphIndex)
+        return charIndex < (string as NSString).length ? charIndex : nil
+    }
+
+    private func screenAnchor(for range: NSRange) -> NSRect {
+        let ns = string as NSString
+        let clamped = NSRange(location: max(0, min(range.location, ns.length)), length: max(0, min(range.length, max(0, ns.length - max(0, range.location)))))
+        return firstRect(forCharacterRange: clamped, actualRange: nil)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let jumpModifier = flags.contains(.command) || flags.contains(.option)
+
+        guard let offset = characterOffset(at: event.locationInWindow) else {
+            clearLinkHighlight()
+            pendingHover?.cancel()
+            hoveredRange = nil
+            if !docPopover.contains(screenPoint: NSEvent.mouseLocation) {
+                docPopover.hide()
+            }
+            return
+        }
+
+        if jumpModifier {
+            if let (range, _) = docProvider?(string, offset) {
+                setLinkHighlight(range)
+                NSCursor.pointingHand.set()
+            } else {
+                clearLinkHighlight()
+            }
+        } else {
+            clearLinkHighlight()
+        }
+
+        guard !popup.isVisible else {
+            docPopover.hide()
+            return
+        }
+
+        if let current = hoveredRange, NSLocationInRange(offset, current), docPopover.isVisible {
+            return
+        }
+        pendingHover?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.showHoverDoc(at: offset)
+        }
+        pendingHover = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        clearLinkHighlight()
+        pendingHover?.cancel()
+        hoveredRange = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self else { return }
+            if !self.docPopover.contains(screenPoint: NSEvent.mouseLocation) {
+                self.docPopover.hide()
+            }
+        }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if !flags.contains(.command) && !flags.contains(.option) {
+            clearLinkHighlight()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if (flags.contains(.command) || flags.contains(.option)), let offset = characterOffset(at: event.locationInWindow) {
+            if jumpAt(offset: offset) {
+                clearLinkHighlight()
+                return
+            }
+        }
+        docPopover.hide()
+        super.mouseDown(with: event)
+    }
+
+    private func diagnosticHover(at offset: Int) -> (NSRange, LoomDocEntry)? {
+        for mark in diagnosticMarks where NSLocationInRange(offset, mark.range) {
+            let title = mark.isError ? "Compile Error" : "Compiler Warning"
+            let sig = "Line \(mark.line), Column \(mark.column)"
+            let hint = mark.hasQuickFix ? "A quick fix is available in the Diagnostics panel." : nil
+            let entry = LoomDocEntry(name: title, qualifiedName: title, category: "Diagnostics", kind: .keyword,
+                                     signature: sig, summary: mark.message, detail: mark.message, example: hint)
+            return (mark.range, entry)
+        }
+        return nil
+    }
+
+    private func previewAttachment(for doc: LoomDocEntry, range: NSRange) -> DocPreviewAttachment? {
+        let theme = themeProvider?() ?? (isDarkAppearance ? .dark : .light)
+        if doc.kind == .token, let cg = theme.colors[doc.name] {
+            let lightHex = LoomTheme.light.colors[doc.name].map(EditorDesign.hexString)
+            let darkHex = LoomTheme.dark.colors[doc.name].map(EditorDesign.hexString)
+            let subtitle = [lightHex.map { "Day \($0)" }, darkHex.map { "Night \($0)" }].compactMap { $0 }.joined(separator: "  ·  ")
+            return .color(NSColor(cgColor: cg) ?? .labelColor, title: "." + doc.name, detail: subtitle.isEmpty ? EditorDesign.hexString(cg) : subtitle)
+        }
+        let ns = string as NSString
+        if NSMaxRange(range) <= ns.length {
+            let slice = ns.substring(with: range).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if let hexColor = EditorDesign.parseHexColor(slice) {
+                return .color(hexColor, title: slice, detail: "Literal color")
+            }
+            if doc.kind == .string, let img = resolvePreviewImage(slice, dark: isDarkAppearance) {
+                return .image(img, title: slice)
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func showHoverDoc(at offset: Int) -> LoomDocEntry? {
+        guard let window = window else { return nil }
+        if let (range, diag) = diagnosticHover(at: offset) {
+            hoveredRange = range
+            let anchor = screenAnchor(for: range)
+            docPopover.show(diag, range: range, anchor: anchor, parent: window, preview: nil)
+            return diag
+        }
+        guard let (range, doc) = docProvider?(string, offset) else {
+            docPopover.hide()
+            hoveredRange = nil
+            return nil
+        }
+        hoveredRange = range
+        let anchor = screenAnchor(for: range)
+        let preview = previewAttachment(for: doc, range: range)
+        docPopover.show(doc, range: range, anchor: anchor, parent: window, preview: preview)
+        return doc
+    }
+
+    func hideHoverDoc() {
+        pendingHover?.cancel()
+        hoveredRange = nil
+        docPopover.hide()
+    }
+
+    @discardableResult
+    func jumpAt(offset: Int) -> Bool {
+        guard let (_, doc) = docProvider?(string, offset) else { return false }
+        popup.hide()
+        docPopover.hide()
+        signaturePopover.hide()
+        if case let .document(declRange)? = doc.sourceLocation {
+            onJumpToRange?(declRange)
+            return true
+        }
+        onJumpToDoc?(doc)
+        return true
+    }
+
+    private func setLinkHighlight(_ range: NSRange) {
+        guard linkHighlightRange != range else { return }
+        clearLinkHighlight()
+        let ns = string as NSString
+        guard let lm = layoutManager, NSMaxRange(range) <= ns.length else { return }
+        lm.addTemporaryAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, forCharacterRange: range)
+        lm.addTemporaryAttribute(.foregroundColor, value: NSColor.linkColor, forCharacterRange: range)
+        linkHighlightRange = range
+    }
+
+    private func clearLinkHighlight() {
+        guard let range = linkHighlightRange, let lm = layoutManager else {
+            linkHighlightRange = nil
+            return
+        }
+        let ns = string as NSString
+        if NSMaxRange(range) <= ns.length {
+            lm.removeTemporaryAttribute(.underlineStyle, forCharacterRange: range)
+        }
+        linkHighlightRange = nil
+    }
+
+    func refreshCompletion(force: Bool) {
+        guard let provider = completionProvider, let window = window, !suppressCompletion else { return }
+        let caret = selectedRange()
+        guard caret.length == 0 else {
+            popup.hide()
+            return
+        }
+        let (range, items) = provider(string, caret.location)
+        let partial = (string as NSString).substring(with: range)
+        let before = char(at: range.location - 1)
+        let trigger = (before == "." && !(char(at: range.location - 2)?.isNumber ?? false)) || before == "$" || (before == "\"" && LoomCompletion.isInString(string, at: caret.location))
+        let exact = items.count == 1 && items[0].label == partial
+        if items.isEmpty || exact || (!force && partial.isEmpty && !trigger) {
+            popup.hide()
+            refreshSignatureHelp(forceShow: false)
+            return
+        }
+        docPopover.hide()
+        signaturePopover.hide()
+        let anchor = firstRect(forCharacterRange: NSRange(location: range.location, length: 0), actualRange: nil)
+        popup.show(items: Array(items.prefix(300)), range: range, partial: partial, anchor: anchor, parent: window)
+    }
+
+    func refreshSignatureHelp(forceShow: Bool = false) {
+        guard let provider = signatureProvider, let window = window else {
+            signaturePopover.hide()
+            return
+        }
+        if popup.isVisible && !forceShow {
+            signaturePopover.hide()
+            return
+        }
+        let caret = selectedRange()
+        guard caret.length == 0, let help = provider(string, caret.location) else {
+            signaturePopover.hide()
+            return
+        }
+        let anchor = firstRect(forCharacterRange: NSRange(location: caret.location, length: 0), actualRange: nil)
+        signaturePopover.show(help, anchor: anchor, parent: window)
+    }
+
+    func hidePopovers() {
+        popup.hide()
+        docPopover.hide()
+        signaturePopover.hide()
+    }
+
+    func insertSnippet(_ text: String, replacementRange: NSRange? = nil) {
+        let range = replacementRange ?? selectedRange()
+        popup.hide()
+        docPopover.hide()
+        suppressCompletion = true
+        insertText(text, replacementRange: range)
+        suppressCompletion = false
+        placeCaretInsideInserted(text, startLocation: range.location)
+        refreshSignatureHelp(forceShow: false)
+    }
+
+    private func placeCaretInsideInserted(_ text: String, startLocation: Int) {
+        let ns = text as NSString
+        let openParen = ns.range(of: "(")
+        let openQuote = ns.range(of: "\"\"")
+        if openQuote.location != NSNotFound && (openParen.location == NSNotFound || openQuote.location < openParen.location + 2) {
+            setSelectedRange(NSRange(location: startLocation + openQuote.location + 1, length: 0))
+            return
+        }
+        if openParen.location != NSNotFound, text.hasSuffix(")") {
+            let firstArg = ns.range(of: ": ", range: NSRange(location: openParen.location, length: ns.length - openParen.location))
+            let offset = firstArg.location != NSNotFound ? firstArg.location + 2 : openParen.location + 1
+            setSelectedRange(NSRange(location: startLocation + offset, length: 0))
+            return
+        }
+        let brace = ns.range(of: "{  }")
+        if brace.location != NSNotFound {
+            setSelectedRange(NSRange(location: startLocation + brace.location + 2, length: 0))
+        }
+    }
+
+    private func accept(_ item: LoomCompletionItem) {
+        let caret = selectedRange().location
+        let range = NSRange(location: popup.range.location, length: max(0, caret - popup.range.location))
+        popup.hide()
+        docPopover.hide()
+        suppressCompletion = true
+        insertText(item.insert, replacementRange: range)
+        suppressCompletion = false
+        placeCaretInsideInserted(item.insert, startLocation: range.location)
+        if item.retriggerCompletion {
+            refreshCompletion(force: true)
+        } else {
+            refreshSignatureHelp(forceShow: false)
+        }
+    }
+
+    override func doCommand(by selector: Selector) {
+        if popup.isVisible {
+            switch selector {
+            case #selector(moveUp(_:)):
+                return popup.move(-1)
+            case #selector(moveDown(_:)):
+                return popup.move(1)
+            case #selector(insertNewline(_:)), #selector(insertTab(_:)):
+                if let item = popup.selected { accept(item) }
+                return
+            case #selector(cancelOperation(_:)):
+                return popup.hide()
+            default:
+                popup.hide()
+            }
+        } else if selector == #selector(cancelOperation(_:)) {
+            if docPopover.isVisible || signaturePopover.isVisible {
+                docPopover.hide()
+                signaturePopover.hide()
+                return
+            }
+        }
+        super.doCommand(by: selector)
+    }
+
+    override func complete(_ sender: Any?) {
+        refreshCompletion(force: true)
+    }
+
+    override func insertText(_ insert: Any, replacementRange: NSRange) {
+        docPopover.hide()
+        guard !suppressCompletion, let s = insert as? String, s.count == 1, let c = s.first, replacementRange.location == NSNotFound, selectedRange().length == 0 else {
+            super.insertText(insert, replacementRange: replacementRange)
+            return
+        }
+        let caret = selectedRange().location
+        let next = char(at: caret)
+        let inString = LoomCompletion.isInString(string, at: caret)
+        let freeAfter = next.map { $0.isWhitespace || LoomCodeTextView.closers.contains($0) || $0 == "," || $0 == "." } ?? true
+        if (LoomCodeTextView.closers.contains(c) || (c == "\"" && inString)) && next == c {
+            setSelectedRange(NSRange(location: caret + 1, length: 0))
+        } else if !inString, let close = LoomCodeTextView.pairs[c], freeAfter {
+            super.insertText(String(c) + String(close), replacementRange: replacementRange)
+            setSelectedRange(NSRange(location: caret + 1, length: 0))
+        } else if c == "\"" && !inString && freeAfter {
+            super.insertText("\"\"", replacementRange: replacementRange)
+            setSelectedRange(NSRange(location: caret + 1, length: 0))
+        } else if c == "}" || c == ")" || c == "]" {
+            let ns = string as NSString
+            let line = ns.lineRange(for: NSRange(location: caret, length: 0))
+            let head = ns.substring(with: NSRange(location: line.location, length: caret - line.location))
+            if !head.isEmpty, head.allSatisfy({ $0 == " " }) {
+                let keep = max(0, head.count - 4)
+                super.insertText(String(repeating: " ", count: keep) + s, replacementRange: NSRange(location: line.location, length: head.count))
+            } else {
+                super.insertText(insert, replacementRange: replacementRange)
+            }
+        } else {
+            super.insertText(insert, replacementRange: replacementRange)
+        }
+        refreshCompletion(force: false)
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let sel = selectedRange()
+        if sel.length == 0, let before = char(at: sel.location - 1), let after = char(at: sel.location),
+           LoomCodeTextView.pairs[before] == after || (before == "\"" && after == "\"") {
+            insertText("", replacementRange: NSRange(location: sel.location - 1, length: 2))
+        } else {
+            super.deleteBackward(sender)
+        }
+        if popup.isVisible { refreshCompletion(force: false) }
+        else { refreshSignatureHelp(forceShow: false) }
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        let ns = string as NSString
+        let caret = selectedRange().location
+        let lineRange = ns.lineRange(for: NSRange(location: caret, length: 0))
+        let line = ns.substring(with: NSRange(location: lineRange.location, length: caret - lineRange.location))
+        let indent = String(line.prefix { $0 == " " || $0 == "\t" })
+        let opens = line.trimmingCharacters(in: .whitespaces).last.map { LoomCodeTextView.pairs[$0] != nil } ?? false
+        if opens, let next = char(at: caret), LoomCodeTextView.closers.contains(next) {
+            insertText("\n" + indent + "    " + "\n" + indent, replacementRange: selectedRange())
+            setSelectedRange(NSRange(location: caret + 1 + indent.count + 4, length: 0))
+        } else {
+            insertText("\n" + indent + (opens ? "    " : ""), replacementRange: selectedRange())
+        }
+    }
+
+    override func insertTab(_ sender: Any?) {
+        insertText("    ", replacementRange: selectedRange())
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let key = event.charactersIgnoringModifiers ?? ""
+        if flags == .command && key == "s" { return onSave?() ?? () }
+        if flags == .command && key == "/" { return toggleComment() }
+        if flags == [.command, .shift] && key.lowercased() == "l" { return onToggleLibrary?() ?? () }
+        if flags == .control && key == "i" { return onFormat?() ?? () }
+        if flags == .control && key == " " { return refreshCompletion(force: true) }
+        if onKeyCommand?(event) == true { return }
+        super.keyDown(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        popup.hide()
+        signaturePopover.hide()
+        return super.resignFirstResponder()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            pendingHover?.cancel()
+            hidePopovers()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    func toggleComment() {
+        let ns = string as NSString
+        let lines = ns.lineRange(for: selectedRange())
+        let text = ns.substring(with: lines)
+        var parts = text.components(separatedBy: "\n")
+        let trailing = parts.last == "" ? parts.removeLast() : nil
+        let filled = parts.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let commented = !filled.isEmpty && filled.allSatisfy { $0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        let indent = filled.map { $0.prefix { $0 == " " }.count }.min() ?? 0
+        parts = parts.map { line in
+            guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return line }
+            if commented {
+                guard let r = line.range(of: "//") else { return line }
+                var out = line
+                out.removeSubrange(r)
+                if out[r.lowerBound...].first == " " { out.remove(at: r.lowerBound) }
+                return out
+            }
+            let i = line.index(line.startIndex, offsetBy: indent)
+            return String(line[..<i]) + "// " + String(line[i...])
+        }
+        let replaced = parts.joined(separator: "\n") + (trailing != nil ? "\n" : "")
+        insertText(replaced, replacementRange: lines)
+        setSelectedRange(NSRange(location: lines.location, length: (replaced as NSString).length))
+    }
+
+    func lineRect(at location: Int) -> NSRect? {
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        let ns = string as NSString
+        lm.ensureLayout(for: tc)
+        var rect: NSRect
+        if location >= ns.length, !lm.extraLineFragmentRect.isEmpty {
+            rect = lm.extraLineFragmentRect
+        } else {
+            let glyph = lm.glyphIndexForCharacter(at: min(location, max(0, ns.length - 1)))
+            rect = lm.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        }
+        rect.origin.x += textContainerOrigin.x
+        rect.origin.y += textContainerOrigin.y
+        return rect
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+    }
+}
+
+final class LineNumberRuler: NSRulerView {
+    weak var textView: LoomCodeTextView?
+    var errorLine: Int? { didSet { needsDisplay = true } }
+    var diagnosticLines: [Int: Bool] = [:] { didSet { needsDisplay = true } }
+    var onClickDiagnosticLine: ((Int) -> Void)?
+
+    init(textView: LoomCodeTextView, scrollView: NSScrollView) {
+        self.textView = textView
+        super.init(scrollView: scrollView, orientation: .verticalRuler)
+        ruleThickness = 50
+        clientView = textView
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    private var isDark: Bool { effectiveAppearance.loomIsDark }
+
+    override func drawHashMarksAndLabels(in rect: NSRect) {
+        guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+        let dark = isDark
+        EditorDesign.gutterBackground(dark: dark).setFill()
+        bounds.fill()
+        EditorDesign.separator(dark: dark).setFill()
+        NSRect(x: ruleThickness - 1, y: 0, width: 1, height: bounds.height).fill()
+
+        let ns = tv.string as NSString
+        let visible = tv.visibleRect
+        let glyphs = lm.glyphRange(forBoundingRect: visible, in: tc)
+        let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        var line = tv.lineIndex.line(forOffset: chars.location)
+        let caretLine = tv.lineIndex.line(forOffset: tv.selectedRange().location)
+        let regularFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        let activeFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+        var index = tv.lineIndex.offset(forLine: line)
+
+        while true {
+            guard let lineRect = tv.lineRect(at: index) else { break }
+            let r = convert(lineRect, from: tv)
+            let isCaret = line == caretLine
+            let diagIsError = diagnosticLines[line] ?? (line == errorLine ? true : nil)
+
+            if isCaret {
+                EditorDesign.currentLine(dark: dark).setFill()
+                NSRect(x: 0, y: r.minY, width: ruleThickness - 1, height: r.height).fill()
+                EditorDesign.accent(dark: dark).setFill()
+                NSRect(x: 0, y: r.minY + 1, width: 2.5, height: max(4, r.height - 2)).fill()
+            }
+
+            if let isError = diagIsError {
+                let markerColor = isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+                markerColor.setFill()
+                let dot = NSRect(x: 6, y: r.midY - 3.5, width: 7, height: 7)
+                NSBezierPath(ovalIn: dot).fill()
+            }
+
+            let color: NSColor
+            if let isError = diagIsError {
+                color = isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+            } else if isCaret {
+                color = EditorDesign.text(dark: dark)
+            } else {
+                color = EditorDesign.muted(dark: dark)
+            }
+            let label = "\(line)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [.font: isCaret ? activeFont : regularFont, .foregroundColor: color]
+            let size = label.size(withAttributes: attrs)
+            label.draw(at: NSPoint(x: ruleThickness - size.width - 9, y: r.midY - size.height / 2), withAttributes: attrs)
+
+            guard index < ns.length else { break }
+            let lineRange = ns.lineRange(for: NSRange(location: index, length: 0))
+            index = NSMaxRange(lineRange)
+            line += 1
+            if index > NSMaxRange(chars) || (index >= ns.length && ns.character(at: ns.length - 1) != 10) { break }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        let tvPoint = tv.convert(local, from: self)
+        let containerPoint = NSPoint(x: 0, y: max(0, tvPoint.y - tv.textContainerOrigin.y))
+        let glyph = lm.glyphIndex(for: containerPoint, in: tc)
+        let charIdx = lm.characterIndexForGlyph(at: glyph)
+        let line = tv.lineIndex.line(forOffset: charIdx)
+        if diagnosticLines[line] != nil || line == errorLine {
+            onClickDiagnosticLine?(line)
+        }
+    }
+}

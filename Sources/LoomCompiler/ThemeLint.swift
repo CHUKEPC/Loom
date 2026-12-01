@@ -1,0 +1,126 @@
+import LoomCore
+
+public struct LoomThemeVocabulary {
+    public var colors: Set<String>
+    public var fonts: Set<String>
+
+    public init<Colors: Sequence, Fonts: Sequence>(colors: Colors, fonts: Fonts) where Colors.Element == String, Fonts.Element == String {
+        self.colors = Set(colors)
+        self.fonts = Set(fonts)
+    }
+}
+
+extension Codegen {
+    static let themeColorKeys: Set<PropKey> = [.background, .foreground, .tint, .borderColor, .pressColor, .hoverColor, .hoverTint, .pressTint, .offTint, .disabledTint]
+
+    mutating func lintTheme(_ key: PropKey, _ value: PropValue, _ e: ExprAST, scope: Scope, loc: Location) {
+        guard lintsTheme else { return }
+        let isColor = Codegen.themeColorKeys.contains(key)
+        guard isColor || key == .font else { return }
+        let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
+        guard loc.offset < LoomCompiler.preludeBase || importedFile != nil else { return }
+        let names: [String]
+        if case let .constant(.string(s)) = value { names = [s] } else { names = Codegen.themeLeaves(e) }
+        for name in names {
+            guard let message = isColor ? colorProblem(name) : fontProblem(name) else { continue }
+            guard lintedTheme.insert("\(scope.module):\(loc.offset):\(name)").inserted else { continue }
+            var warning = error(message, loc)
+            warning.file = importedFile
+            warning.strict = true
+            warnings.append(warning)
+        }
+    }
+
+    static func themeLeaves(_ e: ExprAST) -> [String] {
+        switch e {
+        case let .enumCase(name): return [name]
+        case let .literal(.string(s)): return [s]
+        case let .ternary(_, a, b): return themeLeaves(a) + themeLeaves(b)
+        case let .binary(.coalesce, a, b): return themeLeaves(a) + themeLeaves(b)
+        case let .call("color", args, _): return args.flatMap(themeLeaves)
+        default: return []
+        }
+    }
+
+    func colorProblem(_ text: String) -> String? {
+        guard !text.isEmpty, text != "clear", text != "none" else { return nil }
+        guard let ref = ColorRef(string: text) else {
+            return "malformed colour \"\(text)\": write a theme token such as .accent, or #rgb, #rrggbb or #rrggbbaa"
+        }
+        guard let theme = themeVocabulary else { return nil }
+        guard let unknown = Codegen.tokens(in: ref).first(where: { $0 != "none" && $0 != "clear" && !theme.colors.contains(Codegen.shadeBase($0)) }) else { return nil }
+        return "unknown colour token .\(unknown)" + Codegen.knownNames(near: Codegen.shadeBase(unknown), in: theme.colors, kind: "colour tokens")
+    }
+
+    func fontProblem(_ text: String) -> String? {
+        guard let theme = themeVocabulary, !text.isEmpty, !theme.fonts.contains(text) else { return nil }
+        return "unknown font style .\(text)" + Codegen.knownNames(near: text, in: theme.fonts, kind: "font styles") + ". For a size write .font(size: 15, weight: .semibold)"
+    }
+
+    static func tokens(in ref: ColorRef) -> [String] {
+        switch ref {
+        case let .token(name): return [name]
+        case .rgba: return []
+        case let .themed(light, dark): return tokens(in: light) + tokens(in: dark)
+        case let .alpha(base, _): return tokens(in: base)
+        }
+    }
+
+    static func shadeBase(_ token: String) -> String {
+        for suffix in [".darker", ".lighter"] where token.hasSuffix(suffix) { return String(token.dropLast(suffix.count)) }
+        return token
+    }
+
+    static func knownNames(near name: String, in known: Set<String>, kind: String) -> String {
+        let lowered = name.lowercased()
+        let limit = max(2, lowered.count / 3)
+        var scored: [(candidate: String, distance: Int)] = []
+        for candidate in known {
+            let distance = editDistance(lowered, candidate.lowercased())
+            if distance <= limit { scored.append((candidate, distance)) }
+        }
+        scored.sort { $0.distance != $1.distance ? $0.distance < $1.distance : $0.candidate < $1.candidate }
+        let near = scored.prefix(3).map { "." + $0.candidate }
+        if !near.isEmpty { return " (did you mean \(near.joined(separator: ", "))?)" }
+        return "; the theme's \(kind): " + known.sorted().joined(separator: ", ")
+    }
+
+    static func editDistance(_ a: String, _ b: String) -> Int {
+        let x = Array(a.unicodeScalars), y = Array(b.unicodeScalars)
+        guard !x.isEmpty else { return y.count }
+        guard !y.isEmpty else { return x.count }
+        var previous = Array(0...y.count)
+        var current = previous
+        for i in 1...x.count {
+            current[0] = i
+            for j in 1...y.count {
+                current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1))
+            }
+            swap(&previous, &current)
+        }
+        return previous[y.count]
+    }
+
+    static let textTransitions: Set<String> = ["textMorph", "push", "pushUp", "pushDown"]
+
+    mutating func lintTextTransition(_ modifiers: ArraySlice<Modifier>, kind: NodeKind, view: String, titledButton: Bool, scope: Scope) {
+        guard kind != .text else { return }
+        let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
+        for m in modifiers where m.name == "contentTransition" {
+            guard m.loc.offset < LoomCompiler.preludeBase || importedFile != nil, case let .expr(e)? = m.args.first?.value else { continue }
+            let name: String
+            switch e {
+            case let .literal(.string(s)): name = s
+            case let .enumCase(s): name = s
+            default: continue
+            }
+            guard Codegen.textTransitions.contains(name) else { continue }
+            let message = titledButton
+                ? ".contentTransition(\"\(name)\") on Button(\"title\") does nothing: the title is a child Text and the modifier stays on the button. Write Button { Text(…).contentTransition(\"\(name)\") }.onTap { … }"
+                : ".contentTransition(\"\(name)\") animates the string of a Text; on \(view) it only fades children that are swapped. Put it on the Text whose string changes"
+            var warning = error(message, m.loc)
+            warning.file = importedFile
+            warnings.append(warning)
+        }
+    }
+}

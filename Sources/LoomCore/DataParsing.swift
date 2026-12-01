@@ -1,0 +1,192 @@
+import Foundation
+
+public enum LoomJSON {
+    static let byteLimit = 65_536
+    static let depthLimit = 24
+    static let nodeLimit = 8_192
+
+    package static func parse(_ text: String) -> Value? {
+        guard text.utf8.count <= byteLimit else { return nil }
+        var reader = LoomJSONReader(text, nodes: nodeLimit)
+        return reader.read(depth: depthLimit)
+    }
+
+    public static func decodeUTF8(_ bytes: Data, maxBytes: Int, maxNodes: Int, maxDepth: Int = 24, uniqueKeys: Bool = false) -> Value? {
+        guard bytes.count <= maxBytes, (1...2_000_000).contains(maxNodes), (1...48).contains(maxDepth),
+              let string = String(data: bytes, encoding: .utf8) else { return nil }
+        var reader = LoomJSONReader(string, nodes: maxNodes, uniqueKeys: uniqueKeys)
+        return reader.read(depth: maxDepth)
+    }
+
+    package static func encode(_ value: Value) -> String? {
+        var remaining = byteLimit
+        var nodes = nodeLimit
+        guard let object = object(value, depth: depthLimit, nodes: &nodes, remaining: &remaining),
+              let data = try? JSONSerialization.data(withJSONObject: [object], options: [.sortedKeys]),
+              data.count <= byteLimit + 2 else { return nil }
+        return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+    }
+
+    private static func object(_ value: Value, depth: Int, nodes: inout Int, remaining: inout Int) -> Any? {
+        guard depth >= 0, nodes > 0, remaining > 0 else { return nil }
+        nodes -= 1
+        remaining -= 1
+        switch value {
+        case .null: return NSNull()
+        case let .bool(value): return value
+        case let .int(value): return value
+        case let .double(value): return value.isFinite ? value : nil
+        case let .string(value):
+            remaining -= value.utf8.count
+            return remaining >= 0 ? value : nil
+        case let .list(items):
+            guard items.count <= nodes else { return nil }
+            var result: [Any] = []
+            for item in items {
+                guard let entry = object(item, depth: depth - 1, nodes: &nodes, remaining: &remaining) else { return nil }
+                result.append(entry)
+            }
+            return result
+        case let .record(fields):
+            guard fields.count <= nodes else { return nil }
+            var result: [String: Any] = [:]
+            for (key, item) in fields {
+                remaining -= key.utf8.count
+                guard let entry = object(item, depth: depth - 1, nodes: &nodes, remaining: &remaining) else { return nil }
+                result[key] = entry
+            }
+            return result
+        case .spans: return nil
+        }
+    }
+
+    static func matches(_ value: Value, schema: Value, depth: Int = depthLimit) -> Bool {
+        guard depth >= 0 else { return false }
+        if let name = schema.asString {
+            switch (name, value) {
+            case ("any", _), ("value", _), ("int", .int), ("double", .double), ("number", .int), ("number", .double),
+                 ("double", .int), ("string", .string), ("bool", .bool), ("record", .record): return true
+            case ("date", .record): return LoomDate.instant(value) != nil
+            default: return false
+            }
+        }
+        guard let parts = schema.asList, parts.count == 2, let kind = parts[0].asString else { return false }
+        let member = parts[1]
+        switch kind {
+        case "optional":
+            return value.isNull || matches(value, schema: member, depth: depth - 1)
+        case "list":
+            return value.asList?.allSatisfy { matches($0, schema: member, depth: depth - 1) } ?? false
+        case "dictionary":
+            return value.jsonRecord?.values.allSatisfy { matches($0, schema: member, depth: depth - 1) } ?? false
+        case "enum":
+            guard let definition = member.jsonRecord else { return false }
+            if value.asString != nil { return definition["bare"]?.asList?.contains(value) ?? false }
+            guard let record = value.jsonRecord, record.count == 3, record["$enum"] == definition["name"],
+                  let tag = record["$case"]?.asString, let payload = record["$payload"],
+                  let type = definition["payloads"]?.jsonRecord?[tag] else { return false }
+            return matches(payload, schema: type, depth: depth - 1)
+        case "record":
+            guard let fields = member.jsonRecord, let values = value.jsonRecord,
+                  values.keys.allSatisfy({ fields[$0] != nil }) else { return false }
+            return fields.allSatisfy { key, type in
+                guard let value = values[key] else { return type.asList?.first?.asString == "optional" }
+                return matches(value, schema: type, depth: depth - 1)
+            }
+        default: return false
+        }
+    }
+}
+
+package enum LoomDate {
+    static let firstSecond: Double = -62_135_596_800
+    static let lastSecond: Double = 253_402_300_799.999
+    static let utc = TimeZone(secondsFromGMT: 0) ?? .current
+
+    static func instant(_ value: Value) -> Date? {
+        guard let record = value.jsonRecord, record.count == 1, let timestamp = record["seconds"] else { return nil }
+        let seconds: Double
+        switch timestamp {
+        case let .int(value): seconds = Double(value)
+        case let .double(value): seconds = value
+        default: return nil
+        }
+        guard seconds >= firstSecond, seconds <= lastSecond else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    static func value(_ date: Date) -> Value {
+        let seconds = date.timeIntervalSince1970
+        guard seconds >= firstSecond, seconds <= lastSecond else { return .null }
+        return .record(["seconds": .double(seconds)])
+    }
+
+    static func zone(_ value: Value) -> TimeZone? {
+        if value.isNull { return utc }
+        guard let name = value.asString, name.utf8.count <= 64,
+              name.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [43, 45, 47, 95].contains($0) }) else { return nil }
+        return TimeZone(identifier: name)
+    }
+
+    package static func parse(_ text: String) -> Value {
+        guard (20...29).contains(text.utf8.count) else { return .null }
+        let bytes = Array(text.utf8)
+        guard bytes[4] == 45, bytes[7] == 45, bytes[10] == 84, bytes[13] == 58, bytes[16] == 58 else { return .null }
+        func number(_ start: Int, _ count: Int) -> Int? {
+            var value = 0
+            for byte in bytes[start..<(start + count)] {
+                guard (48...57).contains(byte) else { return nil }
+                value = value * 10 + Int(byte - 48)
+            }
+            return value
+        }
+        guard let year = number(0, 4), year >= 1, let month = number(5, 2), (1...12).contains(month),
+              let day = number(8, 2), (1...31).contains(day), let hour = number(11, 2), hour < 24,
+              let minute = number(14, 2), minute < 60, let second = number(17, 2), second < 60 else { return .null }
+        var zoneStart = 19
+        var fraction = 0.0
+        if bytes[zoneStart] == 46 {
+            zoneStart += 1
+            let start = zoneStart
+            while zoneStart < bytes.count, (48...57).contains(bytes[zoneStart]) { zoneStart += 1 }
+            let digits = zoneStart - start
+            guard (1...3).contains(digits), let value = number(start, digits) else { return .null }
+            let scale: Double = digits == 1 ? 10 : digits == 2 ? 100 : 1000
+            fraction = Double(value) / scale
+        }
+        var offset = 0
+        if bytes.count == zoneStart + 1 {
+            guard bytes[zoneStart] == 90 else { return .null }
+        } else {
+            guard bytes.count == zoneStart + 6, [43, 45].contains(bytes[zoneStart]), bytes[zoneStart + 3] == 58,
+                  let hours = number(zoneStart + 1, 2), hours < 24, let minutes = number(zoneStart + 4, 2), minutes < 60 else { return .null }
+            offset = (hours * 3600 + minutes * 60) * (bytes[zoneStart] == 45 ? -1 : 1)
+        }
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = utc
+        let parts = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+        guard let date = calendar.date(from: parts), calendar.component(.day, from: date) == day else { return .null }
+        return value(date.addingTimeInterval(fraction - Double(offset)))
+    }
+
+    static func format(_ date: Date, in zone: TimeZone) -> Value {
+        let fractional = date.timeIntervalSince1970.rounded(.towardZero) != date.timeIntervalSince1970
+        return .string(LoomFormatters.formatISO8601(date, in: zone, fractionalSeconds: fractional))
+    }
+
+    static func dayRange(_ date: Date, in zone: TimeZone) -> Value {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = zone
+        guard let interval = calendar.dateInterval(of: .day, for: date) else { return .null }
+        let start = value(interval.start), end = value(interval.end)
+        guard !start.isNull, !end.isNull else { return .null }
+        return .list([start, end])
+    }
+}
+
+private extension Value {
+    var jsonRecord: LoomRecord? {
+        if case let .record(record) = self { return record }
+        return nil
+    }
+}
