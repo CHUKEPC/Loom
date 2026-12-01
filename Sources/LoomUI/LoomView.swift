@@ -883,6 +883,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
                 reusableMedia[e.style.image, default: []].append(n)
             } else {
                 n.view.removeFromSuperview()
+                retire(n)
             }
         }
         natives = [:]
@@ -944,6 +945,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
                 reusableMedia[e.style.image, default: []].append(n)
             } else {
                 n.view.removeFromSuperview()
+                retire(n)
             }
         }
         natives = [:]
@@ -1846,7 +1848,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
             }
         }
         if !reusableMedia.isEmpty {
-            for (_, list) in reusableMedia { list.forEach { $0.view.removeFromSuperview() } }
+            for (_, list) in reusableMedia {
+                for control in list {
+                    control.view.removeFromSuperview()
+                    retire(control)
+                }
+            }
             reusableMedia = [:]
         }
         for (id, e) in renderer.controls where e.kind == .textField && !renderer.nativeKinds.contains(e.kind) {
