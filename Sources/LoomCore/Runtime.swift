@@ -5622,7 +5622,6 @@ public final class LoomRuntime {
 
     public func realizeRow(withId id: String, in only: Element? = nil) -> Element? {
         guard !isPreparingLazyRowResource else { return nil }
-        let target = Value.string(id)
         func carries(_ i: Int32, _ locals: [Value], depth: Int) -> Bool {
             guard depth < 32 else { return false }
             let nd = nodes[Int(i)]
@@ -5641,7 +5640,7 @@ public final class LoomRuntime {
             default:
                 switch nd.prop(.id) {
                 case let .constant(v)?: if v.text == id { return true }
-                case let .expr(x)?: if eval(x, locals) == target || eval(x, locals).text == id { return true }
+                case let .expr(x)?: if eval(x, locals).text == id { return true }
                 default: break
                 }
                 return nd.children.contains { carries($0, locals, depth: depth + 1) }

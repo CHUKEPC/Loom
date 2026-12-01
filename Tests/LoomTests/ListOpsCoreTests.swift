@@ -3,6 +3,50 @@ import LoomCompiler
 @testable import LoomCore
 
 final class ListOpsCoreTests: XCTestCase {
+    func testRealizeRowFindsRenderedIDsInTheActiveBranch() throws {
+        let document = try LoomCompiler.compile(#"""
+        state rows = range(16)
+        List {
+            for i in rows key i {
+                if i % 2 == 0 {
+                    Text("Even").id("even-\(i)")
+                } else {
+                    Text("Odd").id(i)
+                }
+            }
+        }
+        """#)
+        let runtime = LoomRuntime(document: document, trust: .app)
+        let stringRow = try XCTUnwrap(runtime.realizeRow(withId: "even-12"))
+        XCTAssertEqual(runtime.rowKey(of: stringRow), 12)
+
+        let numericRow = try XCTUnwrap(runtime.realizeRow(withId: "11"))
+        XCTAssertEqual(runtime.rowKey(of: numericRow), 11)
+        XCTAssertNil(runtime.realizeRow(withId: "even-11"))
+    }
+
+    func testMissingRowEvaluatesEachDynamicIDOnce() throws {
+        let library = LoomLibrary(name: "probe", summary: "Test row IDs.", functions: [
+            LoomFunction("rowId", ["index"], kind: .pure, access: .public, summary: "Get the row ID.")
+        ])
+        let libraries = LoomLibraries([library])
+        var reads = 0
+        libraries.implement("probe.rowId") { args in
+            reads += 1
+            return .string("item-\(args[0].text)")
+        }
+        let document = try LoomCompiler.compile("""
+        import probe
+        state rows = range(40)
+        List { for i in rows key i { Text("Item").id(probe.rowId(i)) } }
+        """, libraries: libraries)
+        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        reads = 0
+
+        XCTAssertNil(runtime.realizeRow(withId: "missing"))
+        XCTAssertEqual(reads, 40)
+    }
+
     func testChunkedKeyIndexEmptyAndMultiBlockOperations() {
         let empty = ChunkedKeyIndex([])
         XCTAssertFalse(empty.hasDuplicates)
