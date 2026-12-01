@@ -90,7 +90,7 @@ ScrollView {
         }
 
         Section(title: "Events") {
-            Button("Show details") { withAnimation { showDetails.toggle() } }.color(.accent)
+            Button("Show details") { withAnimation { showDetails.toggle() } }.background(.clear).color(.accent)
             if showDetails {
                 Text("Actions run inside the engine; emit() hands events to the host app.").transition(.fade)
                 Button("Open chat") { emit("openChat", "durov") }.padding(h: 12, v: 6).background(.accent).color(.accentText).cornerRadius(8)

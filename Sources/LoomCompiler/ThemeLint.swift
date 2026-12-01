@@ -101,6 +101,30 @@ extension Codegen {
         return previous[y.count]
     }
 
+    static func literalColorToken(_ m: Modifier) -> String? {
+        guard case let .expr(e)? = m.args.first?.value else { return nil }
+        switch e {
+        case let .enumCase(s): return s
+        case let .literal(.string(s)): return s
+        default: return nil
+        }
+    }
+
+    mutating func lintTitledButtonInk(_ modifiers: ArraySlice<Modifier>, loc: Location, scope: Scope) {
+        let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
+        guard loc.offset < LoomCompiler.preludeBase || importedFile != nil else { return }
+        let colorModifier = modifiers.last { $0.name == "color" }
+        let backgroundModifier = modifiers.last { $0.name == "background" }
+        let ink: String? = colorModifier.map(Codegen.literalColorToken) ?? "accentText"
+        let fill: String? = backgroundModifier.map(Codegen.literalColorToken) ?? "accent"
+        guard let color = ink, let background = fill, color == background, color != "", color != "clear" else { return }
+        let at = colorModifier?.loc ?? loc
+        let advice = background == "accent" ? " A title-form Button is filled with .accent by default; a plain text button is .background(.clear).color(.accent)." : ""
+        var warning = error("Button(\"title\") draws its title in .\(color) on a .\(background) fill, so the title is invisible.\(advice)", at)
+        warning.file = importedFile
+        warnings.append(warning)
+    }
+
     static let textTransitions: Set<String> = ["textMorph", "push", "pushUp", "pushDown"]
 
     mutating func lintTextTransition(_ modifiers: ArraySlice<Modifier>, kind: NodeKind, view: String, titledButton: Bool, scope: Scope) {

@@ -60,6 +60,7 @@ VStack(spacing: 24, alignment: .leading) {
     Button { Text(on ? "Following" : "Follow").contentTransition("textMorph") }.onTap { on.toggle() }
 
 The title form is a filled button: medium 13 pt `accentText` on `accent`, padded 12 × 6, 8 pt corners, half opacity while disabled; its own modifiers (`.background(.clear).color(.accent)` for a plain one) override these. The label form draws only its label. Space or Return activates a focused button.
+`.color(.accent)` alone keeps the accent fill and hides the title; the compiler warns when a title's colour is the same token as its fill.
 Modifiers on a title-form button apply to the button, not to its title, so a `contentTransition` there does nothing and the compiler warns; use the label form. The SwiftUI form `Button { action } { label }` does not compile.
 
 ### Toggle

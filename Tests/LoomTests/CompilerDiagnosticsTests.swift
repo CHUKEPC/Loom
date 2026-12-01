@@ -214,4 +214,27 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(found.last?.message.hasPrefix(".contentTransition(\"pushUp\") animates the string of a Text; on HStack"), true)
         XCTAssertFalse(found.contains(where: \.strict))
     }
+
+    func testATitledButtonWhoseTitleMatchesItsFillIsAWarning() throws {
+        var found: [CompileError] = []
+        let source = """
+        state on = false
+        VStack {
+            Button("Save") { on.toggle() }
+            Button("Update") { on.toggle() }.font(size: 11).color(.accent).padding(10)
+            Button("Plain") { on.toggle() }.color(.accent).background(.clear)
+            Button("Tab") { on.toggle() }.color(on ? .accentText : .secondary).background(on ? .accent : "")
+            Button("Same") { on.toggle() }.color(.red).background(.red)
+            Button("Cleared") { on.toggle() }.background("").color(.accent)
+            Button { Text("Label").color(.accent) }.onTap { on.toggle() }
+        }
+        """
+        let plain = try LoomCompiler.compile(source).encoded()
+        let linted = try LoomCompiler.compile(source, warnings: { found.append($0) }).encoded()
+        XCTAssertEqual(plain, linted)
+        XCTAssertEqual(found.map(\.line), [4, 7])
+        XCTAssertEqual(found.first?.message, "Button(\"title\") draws its title in .accent on a .accent fill, so the title is invisible. A title-form Button is filled with .accent by default; a plain text button is .background(.clear).color(.accent).")
+        XCTAssertEqual(found.last?.message, "Button(\"title\") draws its title in .red on a .red fill, so the title is invisible.")
+        XCTAssertFalse(found.contains(where: \.strict))
+    }
 }

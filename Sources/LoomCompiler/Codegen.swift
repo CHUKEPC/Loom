@@ -835,6 +835,7 @@ struct Codegen {
             lintFramePadding(modifiers[..<split])
             if kind == .button, plain.contains(where: { $0.label == nil }) {
                 for m in Codegen.titledButtonStyle(modifiers[..<split], loc) { try modifier(m, props: &props, scope: scope) }
+                lintTitledButtonInk(modifiers[..<split], loc: loc, scope: scope)
             }
             for m in modifiers[..<split] { try modifier(m, props: &props, scope: scope) }
             lintTextTransition(modifiers[..<split], kind: kind, view: name, titledButton: kind == .button && plain.contains(where: { $0.label == nil }), scope: scope)
