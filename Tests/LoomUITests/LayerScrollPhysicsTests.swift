@@ -4,58 +4,8 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private struct SteppedDeceleration {
-    var offset: CGFloat
-    var velocity: CGFloat
-    let lo: CGFloat
-    let hi: CGFloat
-    let vScale: CGFloat
-    let rate: CGFloat = 0.998
-
-    mutating func step(_ dtMs: CGFloat) -> Bool {
-        if offset >= lo, offset <= hi {
-            guard velocity != 0 else { return settleIfNeeded() }
-            let decay = pow(rate, dtMs)
-            let proposed = offset + velocity * rate * (1 - decay) / (1 - rate) * vScale
-            if proposed >= lo, proposed <= hi {
-                offset = proposed
-                velocity *= decay
-                return settleIfNeeded()
-            }
-            let edge = proposed > hi ? hi : lo
-            let timeToBound = dtMs * (edge - offset) / (proposed - offset)
-            let decayEdge = pow(rate, timeToBound)
-            offset += velocity * rate * (1 - decayEdge) / (1 - rate) * vScale
-            velocity *= decayEdge
-            spring(dtMs - timeToBound, toward: edge)
-            return settleIfNeeded()
-        }
-        spring(dtMs, toward: offset < lo ? lo : hi)
-        return settleIfNeeded()
-    }
-
-    private mutating func spring(_ dtMs: CGFloat, toward edge: CGFloat) {
-        guard dtMs > 0 else { return }
-        let k = exp(log(CGFloat(0.99)) * dtMs)
-        let decay = pow(rate, dtMs)
-        offset = edge + k * (offset - edge)
-        offset += velocity * rate * k * (1 - decay) / (1 - rate)
-        velocity *= decay * k
-    }
-
-    private mutating func settleIfNeeded() -> Bool {
-        let slow = abs(velocity) < 0.01
-        let inside = offset >= lo && offset <= hi
-        let near = abs(offset - lo) <= 0.5 || abs(offset - hi) <= 0.5
-        guard slow, inside || near else { return false }
-        offset = min(max(offset, lo), hi)
-        return true
-    }
-}
-
 final class LayerScrollPhysicsTests: XCTestCase {
     private var ignoredOcclusion = false
-    private var constantsWere: (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
     private let frame = 1.0 / 120
     private var clock = 1000.0
 
@@ -63,28 +13,21 @@ final class LayerScrollPhysicsTests: XCTestCase {
         super.setUp()
         ignoredOcclusion = LoomView.framesIgnoreOcclusion
         LoomView.framesIgnoreOcclusion = true
-        constantsWere = (LoomScrollPhysics.decelerationRate, LoomScrollPhysics.velocityFloor, LoomScrollPhysics.rubberBandCoefficient)
-        LoomScrollPhysics.decelerationRate = 0.998
-        LoomScrollPhysics.velocityFloor = 0.01
-        LoomScrollPhysics.rubberBandCoefficient = 0.55
         clock = 1000
     }
 
     override func tearDown() {
         LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        LoomScrollPhysics.decelerationRate = constantsWere.0
-        LoomScrollPhysics.velocityFloor = constantsWere.1
-        LoomScrollPhysics.rubberBandCoefficient = constantsWere.2
         super.tearDown()
     }
 
-    private func make(rows: Int = 300, height: CGFloat = 400) throws -> (LoomView, NSWindow, Element, ScrollLayer) {
+    private func make(rows: Int = 300, height: CGFloat = 400, modifier: String = "") throws -> (LoomView, NSWindow, Element, ScrollLayer) {
         let source = """
         ScrollView {
             VStack(spacing: 0) {
                 for i in range(\(rows)) { Text("Row \\(i)").frame(height: 40).fillWidth() }
             }
-        }
+        }\(modifier)
         """
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -98,11 +41,12 @@ final class LayerScrollPhysicsTests: XCTestCase {
         return (view, window, scroll, layer)
     }
 
-    private func event(_ dy: CGFloat, phase: Int64, momentum: Int64 = 0, at time: Double) throws -> NSEvent {
+    private func event(_ dy: CGFloat, phase: Int64, momentum: Int64 = 0, scrollCount: Int64 = 0, at time: Double) throws -> NSEvent {
         let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+        cg.setIntegerValueField(.scrollWheelEventScrollCount, value: scrollCount)
         cg.timestamp = CGEventTimestamp(time * 1e9)
         var e = try XCTUnwrap(NSEvent(cgEvent: cg))
         if abs(e.timestamp - time) > 0.001 {
@@ -114,8 +58,10 @@ final class LayerScrollPhysicsTests: XCTestCase {
         return e
     }
 
-    private func send(_ view: LoomView, _ dy: CGFloat, phase: Int64 = 0, momentum: Int64 = 0) throws {
-        view.scrollWheel(with: try event(dy, phase: phase, momentum: momentum, at: clock), at: CGPoint(x: 100, y: 100))
+    private func send(_ view: LoomView, _ dy: CGFloat, phase: Int64 = 0, momentum: Int64 = 0, scrollCount: Int64 = 0) throws {
+        let e = try event(dy, phase: phase, momentum: momentum, scrollCount: scrollCount, at: clock)
+        XCTAssertEqual(e.momentumPhase.rawValue, UInt(momentum == 3 ? 8 : momentum == 2 ? 4 : momentum == 1 ? 1 : 0))
+        view.scrollWheel(with: e, at: CGPoint(x: 100, y: 100))
     }
 
     private func advance(_ view: LoomView, frames: Int = 1) {
@@ -125,202 +71,190 @@ final class LayerScrollPhysicsTests: XCTestCase {
         }
     }
 
-    private func flick(_ view: LoomView, speed: CGFloat, events: Int = 10, restBeforeLift: Double = 0) throws {
+    private func flick(_ view: LoomView, speed: CGFloat, events: Int = 10, restBeforeLift: Double = 0, scrollCount: Int64 = 0) throws {
         try send(view, 0, phase: 128)
         clock += frame
         let step = -speed * CGFloat(frame)
-        try send(view, step, phase: 1)
+        try send(view, step, phase: 1, scrollCount: scrollCount)
         view.layerScrollMotion.tick(frame)
         for _ in 1..<events {
             clock += frame
-            try send(view, step, phase: 2)
+            try send(view, step, phase: 2, scrollCount: scrollCount)
             view.layerScrollMotion.tick(frame)
         }
         clock += frame + restBeforeLift
-        try send(view, 0, phase: 4)
+        try send(view, 0, phase: 4, scrollCount: scrollCount)
     }
 
-    func testTheRubberBandIsUIKitsFormulaWithItsCoefficient() {
-        let d: CGFloat = 900
-        for x: CGFloat in [1, 10, 100, 500, 4000] {
-            let uikit = d * (1 - 1 / (1 + LoomScrollPhysics.rubberBandCoefficient * x / d))
-            XCTAssertEqual(LoomLayerScrolling.rubber(x, dimension: d), uikit, accuracy: 1e-9)
-            XCTAssertEqual(LoomLayerScrolling.rubber(-x, dimension: d), -uikit, accuracy: 1e-9)
-            XCTAssertEqual(LoomLayerScrolling.unrubber(uikit, dimension: d), x, accuracy: 1e-6)
-        }
+    private func reference(from origin: CGFloat, velocity: CGFloat, maxY: CGFloat, clip: CGFloat = 400, scale: CGFloat = 2) -> LoomScrollMomentum {
+        LoomScrollMomentum(initialOrigin: Double(origin), velocity: Double(velocity), documentHeight: Double(maxY + clip), clipHeight: Double(clip), constrainedMinOrigin: 0, tolerance: Double(1 / scale))
     }
 
-    func testTheShippedDecayEndsASmallFlickWithinASecond() {
-        LoomScrollPhysics.decelerationRate = constantsWere.0
-        LoomScrollPhysics.velocityFloor = constantsWere.1
-        let plan = LoomGlidePlan(at: 0, from: 1000, velocity: 0.5, vScale: 1, maxY: 100000, bounceTop: true, bounceBottom: true, scale: 2)
-        let r = constantsWere.0
-        XCTAssertLessThan(plan.finish, 1.0, "a 500 pt/s flick stops within a second")
-        XCTAssertEqual(plan.rest - 1000, 0.5 * r / (1 - r) * (1 - constantsWere.1 / 0.5), accuracy: 1)
-    }
-
-    func testTheClosedFormFollowsUIKitsSteppedIntegrator() {
-        let cases: [(x0: CGFloat, v: CGFloat, vScale: CGFloat, maxY: CGFloat)] = [
-            (1000, 3.0, 1, 20000), (1000, -3.0, 1, 20000), (9500, 4.0, 1, 10000), (2000, 2.0, 2.5, 100000),
-            (-80, 0, 1, 5000), (5080, 1.5, 1, 5000), (300, -0.4, 1, 5000), (0, -2.0, 1, 5000),
+    func testThePlanIsTheCatesMomentumInScrollSpace() {
+        let cases: [(x0: CGFloat, v: CGFloat, maxY: CGFloat)] = [
+            (1000, 3000, 20000), (1000, -3000, 20000), (9500, 4000, 10000), (2000, 2500, 100000),
+            (-80, 0, 5000), (5080, 1500, 5000), (300, -400, 5000), (0, -2000, 5000), (-21, -600, 1600), (1609, 0, 1600),
         ]
         for c in cases {
-            let plan = LoomGlidePlan(at: 0, from: c.x0, velocity: c.v, vScale: c.vScale, maxY: c.maxY, bounceTop: true, bounceBottom: true, scale: 2)
-            var stepped = SteppedDeceleration(offset: c.x0, velocity: c.v, lo: 0, hi: c.maxY, vScale: c.vScale)
-            var worst: CGFloat = 0
-            var k = 0
-            var settled = false
-            while !settled, k < 2000 {
-                k += 1
-                settled = stepped.step(1000.0 / 120)
-                let t = Double(k) / 120
-                worst = max(worst, abs(plan.offset(at: t) - stepped.offset))
-            }
-            let label = "x0=\(c.x0) v=\(c.v) vScale=\(c.vScale)"
-            XCTAssertTrue(settled, label)
-            XCTAssertLessThan(worst, 1.0, label)
-            XCTAssertEqual(plan.rest, stepped.offset, accuracy: 0.75, label)
-            XCTAssertEqual(plan.finish, Double(k) / 120, accuracy: 3.0 / 120, label)
-        }
-    }
-
-    func testTheReleaseFollowsUIKitsThresholdsAndLowPass() {
-        var release = LoomScrollRelease()
-        release.beginTouchTracking(at: 0)
-        release.beginGesture()
-        release.note(recognizerVelocity: CGPoint(x: 0, y: -200), translation: CGPoint(x: 0, y: -2))
-        release.note(recognizerVelocity: CGPoint(x: 0, y: -240), translation: CGPoint(x: 0, y: -6))
-        XCTAssertEqual(release.release(recognizerVelocity: CGPoint(x: 0, y: -240), at: 1), .stop, "below 0.25 pt/ms there is no deceleration")
-
-        release.beginTouchTracking(at: 2)
-        release.beginGesture()
-        release.note(recognizerVelocity: CGPoint(x: 0, y: -1000), translation: CGPoint(x: 0, y: -10))
-        release.note(recognizerVelocity: CGPoint(x: 0, y: -2000), translation: CGPoint(x: 0, y: -40))
-        guard case let .decelerate(v, vScale) = release.release(recognizerVelocity: CGPoint(x: 0, y: -2000), at: 2.1) else { return XCTFail("decelerates") }
-        XCTAssertEqual(v.y, 0.75 * 1.0 + 0.25 * 2.0, accuracy: 1e-9, "0.75 previous + 0.25 latest")
-        XCTAssertEqual(vScale, 1)
-
-        release.beginTouchTracking(at: 3)
-        release.beginGesture()
-        release.note(recognizerVelocity: CGPoint(x: 0, y: -1500), translation: CGPoint(x: 0, y: -20))
-        guard case let .decelerate(raw, _) = release.release(recognizerVelocity: CGPoint(x: 0, y: -1500), at: 3.05) else { return XCTFail("decelerates") }
-        XCTAssertEqual(raw.y, 1.5, accuracy: 1e-9, "with no previous sample the raw velocity is released")
-    }
-
-    func testFourFastFlicksInARowGrowTheMultiplier() {
-        var release = LoomScrollRelease()
-        var scales: [CGFloat] = []
-        for i in 0..<4 {
-            let t = Double(i) * 0.3
-            release.beginTouchTracking(at: t)
-            release.beginGesture()
-            release.note(recognizerVelocity: CGPoint(x: 0, y: -3000), translation: CGPoint(x: 0, y: -150))
-            release.note(recognizerVelocity: CGPoint(x: 0, y: -3000), translation: CGPoint(x: 0, y: -300))
-            guard case let .decelerate(_, vScale) = release.release(recognizerVelocity: CGPoint(x: 0, y: -3000), at: t + 0.05) else { return XCTFail("decelerates") }
-            scales.append(vScale)
-        }
-        XCTAssertEqual(scales[0], 1)
-        XCTAssertEqual(scales[2], 1)
-        XCTAssertEqual(scales[3], 1.9, accuracy: 1e-6, "the fourth flick adds min(300 / 240, 0.9)")
-        release.beginTouchTracking(at: 0.9 + 1.2)
-        release.beginGesture()
-        release.note(recognizerVelocity: CGPoint(x: 0, y: -3000), translation: CGPoint(x: 0, y: -300))
-        guard case let .decelerate(_, late) = release.release(recognizerVelocity: CGPoint(x: 0, y: -3000), at: 2.2) else { return XCTFail("decelerates") }
-        XCTAssertEqual(late, 1, "a touch more than a second after the last release starts a new streak")
-    }
-
-    func testTheVelocityTrackerReproducesTheRecognizerBlend() throws {
-        for fixture in ScrollPhysicsFixtures.all {
-            for gesture in fixture.gestures {
-                let drag = gesture.drag
-                guard drag.count >= 12 else { continue }
-                var tracker = LoomScrollVelocityTracker()
-                tracker.begin(at: nil)
-                var previous: Double = 0
-                var events = 0
-                for i in stride(from: 0, to: drag.count, by: 3) {
-                    let t = drag[i], translation = drag[i + 1], recorded = drag[i + 2]
-                    guard translation != previous else { continue }
-                    tracker.move(by: CGPoint(x: 0, y: translation - previous), at: t)
-                    previous = translation
-                    events += 1
-                    let gap = i >= 3 ? t - drag[i - 3] : 0
-                    guard events >= 4, gap < 0.02, abs(recorded) > 50 else { continue }
-                    XCTAssertEqual(Double(tracker.velocity.y), recorded, accuracy: abs(recorded) * 0.05 + 25, "\(fixture.name) t=\(t)")
-                }
+            let plan = LoomGlidePlan(at: 10, from: c.x0, velocity: c.v, maxY: c.maxY, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
+            let model = reference(from: c.x0, velocity: c.v, maxY: c.maxY)
+            let label = "x0=\(c.x0) v=\(c.v)"
+            XCTAssertEqual(plan.finish, 10 + model.durationUntilStop, accuracy: 1e-12, label)
+            XCTAssertEqual(Double(plan.rest), model.destinationOrigin, accuracy: 1e-9, label)
+            for i in 0...Int(model.durationUntilStop * 1000) + 5 {
+                let t = Double(i) / 1000
+                XCTAssertEqual(Double(plan.offset(at: 10 + t)), model.position(at: t), accuracy: 1e-9, "\(label) t=\(t)")
             }
         }
     }
 
-    func testReplaysUIKitsTrackpadRecordings() {
-        var report: [String] = []
-        for fixture in ScrollPhysicsFixtures.all {
-            let maxY = CGFloat(fixture.content - fixture.viewport)
-            var dragStart = CGFloat(fixture.start)
-            var release = LoomScrollRelease()
-            for (index, gesture) in fixture.gestures.enumerated() {
-                let drag = gesture.drag
-                guard !gesture.decel.isEmpty, drag.count >= 3 else { continue }
-                release.beginTouchTracking(at: drag[0] - 0.01)
-                release.beginGesture()
-                var lastVelocity: CGFloat = 0
-                var lastTranslation: CGFloat = 0
-                for i in stride(from: 0, to: drag.count, by: 3) {
-                    lastTranslation = CGFloat(drag[i + 1])
-                    lastVelocity = CGFloat(drag[i + 2])
-                    release.note(recognizerVelocity: CGPoint(x: 0, y: lastVelocity), translation: CGPoint(x: 0, y: lastTranslation))
-                }
-                let lastDrag = drag[drag.count - 3]
-                let proposed = dragStart - lastTranslation
-                let overscroll = proposed < 0 ? proposed : proposed > maxY ? proposed - maxY : 0
-                let banded = LoomScrollPhysics.rubberBand(overscroll, dimension: CGFloat(fixture.viewport), coefficient: 0.715)
-                let x0 = proposed < 0 ? banded : proposed > maxY ? maxY + banded : proposed
-                var velocity: CGFloat = 0
-                var vScale: CGFloat = 1
-                if case let .decelerate(v, scale) = release.release(recognizerVelocity: CGPoint(x: 0, y: lastVelocity), at: gesture.release) {
-                    velocity = v.y
-                    vScale = scale
-                }
-                let decel = gesture.decel
-                var worst = CGFloat.infinity
-                var plan = LoomGlidePlan(at: lastDrag, from: x0, velocity: velocity, vScale: vScale, maxY: maxY, bounceTop: true, bounceBottom: true, scale: 2)
-                for anchor in [max(lastDrag, gesture.release - 1.0 / 60), gesture.release] {
-                    let candidate = LoomGlidePlan(at: anchor, from: x0, velocity: velocity, vScale: vScale, maxY: maxY, bounceTop: true, bounceBottom: true, scale: 2)
-                    var error: CGFloat = 0
-                    for i in stride(from: 0, to: decel.count, by: 2) {
-                        error = max(error, abs(candidate.offset(at: decel[i]) - CGFloat(decel[i + 1])))
+    func testTranslatingThePlanByWholePointsKeepsItsStartTimeAndDestination() {
+        let plan = LoomGlidePlan(at: 10, from: 1000.25, velocity: 2800, maxY: 20000, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
+        let moved = plan.translated(by: 37, maxY: 20037)
+        XCTAssertEqual(moved.anchorTime, plan.anchorTime)
+        XCTAssertEqual(moved.finish, plan.finish, accuracy: 1e-12)
+        XCTAssertEqual(moved.rest, plan.rest + 37)
+        for t in stride(from: 10.0, through: plan.finish, by: 0.0173) {
+            XCTAssertEqual(moved.offset(at: t), plan.offset(at: t) + 37)
+        }
+    }
+
+    func testTranslatingThePlanResynchronizesTheMomentumLikeAppKit() {
+        let cases: [(x0: CGFloat, v: CGFloat, maxY: CGFloat, moved: CGFloat, newMaxY: CGFloat)] = [
+            (1000.25, 2800, 20000, 37.4, 20037.4), (1000, 2800, 20000, 0, 1600), (9000, 4000, 9500, 120.5, 9620.5),
+            (2000, -3000, 20000, -44.5, 20000), (500, 40000, 200000, 12.25, 200012.25), (300, -900, 5000, 0, 9000),
+        ]
+        for c in cases {
+            let plan = LoomGlidePlan(at: 10, from: c.x0, velocity: c.v, maxY: c.maxY, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
+            let moved = plan.translated(by: c.moved, maxY: c.newMaxY)
+            let resynchronized = LoomScrollMomentum(
+                initialOrigin: plan.momentum.initialOrigin + Double(c.moved),
+                velocity: plan.momentum.initialVelocity,
+                documentHeight: Double(c.newMaxY) + 400,
+                clipHeight: 400,
+                constrainedMinOrigin: 0,
+                tolerance: 0.5,
+                decelerationRate: plan.momentum.decelerationRate
+            )
+            let label = "x0=\(c.x0) v=\(c.v) moved=\(c.moved) maxY=\(c.newMaxY)"
+            XCTAssertEqual(moved.anchorTime, plan.anchorTime, label)
+            XCTAssertEqual(moved.finish, 10 + resynchronized.durationUntilStop, accuracy: 1e-12, label)
+            XCTAssertEqual(Double(moved.rest), resynchronized.destinationOrigin, label)
+            for i in 0...Int(resynchronized.durationUntilStop * 1000) + 5 {
+                let t = Double(i) / 1000
+                XCTAssertEqual(Double(moved.offset(at: 10 + t)), resynchronized.position(at: t), "\(label) t=\(t)")
+            }
+        }
+    }
+
+    func testAStretchedReleaseTowardTheFarEdgeTeleportsAsAppKitDoes() {
+        let plan = LoomGlidePlan(at: 3, from: -10, velocity: 900, maxY: 100, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
+        XCTAssertGreaterThan(plan.finish, 3, "the release is not dropped")
+        XCTAssertEqual(plan.rest, 100)
+        XCTAssertEqual(plan.offset(at: 3), 90, "AppKit's elastic term uses the near edge's stretch with the far edge's bound and jumps from -10 to 90 at t = 0")
+        XCTAssertEqual(plan.samples(from: 3).offsets.first, 90)
+    }
+
+    func testAStiffEdgeStopsTheGlideWhereItArrives() {
+        let plan = LoomGlidePlan(at: 0, from: 1500, velocity: 3000, maxY: 1600, clipHeight: 400, bounceTop: true, bounceBottom: false, scale: 2)
+        XCTAssertEqual(plan.rest, 1600)
+        XCTAssertNil(plan.bounceTime)
+        XCTAssertLessThan(plan.finish, LoomScrollMomentum(initialOrigin: 1500, velocity: 3000, documentHeight: 1e9, clipHeight: 400, constrainedMinOrigin: 0).durationUntilStop)
+        for t in stride(from: 0.0, through: plan.finish + 0.5, by: 0.01) {
+            XCTAssertLessThanOrEqual(plan.offset(at: t), 1600)
+        }
+        XCTAssertEqual(plan.offset(at: plan.finish), 1600)
+        XCTAssertEqual(plan.offset(at: plan.finish - 0.0001), 1600, accuracy: 1)
+        let atTheEdge = LoomGlidePlan(at: 0, from: 1600, velocity: 3000, maxY: 1600, clipHeight: 400, bounceTop: true, bounceBottom: false, scale: 2)
+        XCTAssertEqual(atTheEdge.finish, 0)
+    }
+
+    func testTheRenderServerShowsWholePointsAndTheExactDestination() {
+        let plan = LoomGlidePlan(at: 0, from: 800, velocity: 2000, maxY: 100000, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
+        let track = plan.samples(from: 0)
+        XCTAssertEqual(track.times.count, track.offsets.count)
+        XCTAssertEqual(track.times.first, 0)
+        XCTAssertEqual(track.times.last, plan.finish)
+        XCTAssertEqual(track.offsets.last, plan.rest)
+        XCTAssertTrue(track.offsets.allSatisfy { $0 == $0.rounded() }, "every keyframe is a whole point")
+        XCTAssertTrue(zip(track.offsets.dropLast(), track.offsets.dropFirst().dropLast()).allSatisfy { $0 < $1 }, "a keyframe exists only where the shown point changes")
+        XCTAssertLessThanOrEqual(track.times.count, Int(plan.finish * 120) + 2, "at most one keyframe per display frame")
+        let lazy = plan.samples(from: 0.1, until: 0.35)
+        XCTAssertEqual(lazy.times.first, 0.1)
+        XCTAssertEqual(lazy.times.last, 0.35)
+        XCTAssertEqual(lazy.offsets.last, plan.offset(at: 0.35))
+    }
+
+    private func shown(_ track: (times: [CFTimeInterval], offsets: [CGFloat]), at t: CFTimeInterval) -> CGFloat {
+        LoomGlideTrack(times: track.times, offsets: track.offsets, position: 0).offset(at: t)
+    }
+
+    func testEveryDisplayFrameShowsThePositionAppKitComputesForIt() {
+        for rate in [60.0, 120.0] {
+            for v: CGFloat in [400, 3000, 12000, 40000, -3000] {
+                let frames = LoomGlideFrames(phase: 5.0031, period: 1 / rate)
+                let plan = LoomGlidePlan(at: 5, from: 100000, velocity: v, maxY: 400000, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2, frames: frames)
+                let track = plan.samples(from: 5)
+                XCTAssertLessThanOrEqual(track.times.count, Int((plan.finish - 5) * rate) + 3, "rate=\(rate) v=\(v)")
+                var k = 0.0
+                while frames.frame(k) < plan.finish + 0.1 {
+                    let t = frames.frame(k)
+                    for jitter in [-0.45, 0, 0.45] {
+                        XCTAssertEqual(shown(track, at: t + jitter / rate), plan.offset(at: t), "rate=\(rate) v=\(v) frame \(k) jitter \(jitter)")
                     }
-                    if error < worst {
-                        worst = error
-                        plan = candidate
-                    }
+                    k += 1
                 }
-                let recordedRest = CGFloat(decel[decel.count - 1])
-                let settledInRecording = index == fixture.gestures.count - 1
-                report.append("\(fixture.name)#\(index) v=\(String(format: "%.3f", Double(velocity))) worst=\(String(format: "%.2f", Double(worst))) rest=\(String(format: "%.1f", Double(plan.rest))) recorded=\(recordedRest)")
-                XCTAssertLessThan(worst, max(6, abs(plan.rest - x0) * 0.01), "\(fixture.name)#\(index)")
-                if settledInRecording { XCTAssertEqual(plan.rest, recordedRest, accuracy: 3, "\(fixture.name)#\(index)") }
-                dragStart = CGFloat(decel[decel.count - 1]).rounded()
             }
         }
-        print("physics replay: " + report.joined(separator: " | "))
     }
 
-    func testAFlickGlidesOnTheRenderServerAndIgnoresTheSystemMomentum() throws {
+    func testABounceIsSampledAtTheDisplayFramesToo() {
+        let frames = LoomGlideFrames(phase: 0, period: 1.0 / 60)
+        let plan = LoomGlidePlan(at: 0, from: 1500, velocity: 3000, maxY: 1600, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2, frames: frames)
+        XCTAssertNotNil(plan.bounceTime)
+        let track = plan.samples(from: 0)
+        for k in 0...Int(plan.finish * 60) + 6 {
+            let t = Double(k) / 60
+            XCTAssertEqual(shown(track, at: t), plan.offset(at: t), "frame \(k)")
+        }
+        XCTAssertEqual(shown(track, at: plan.finish + 1), 1600)
+    }
+
+    func testTheKeyframesHoldEachFramesPointUntilTheNextFrame() throws {
+        let (view, _, scroll, layer) = try make()
+        view.scroll(scroll, toOffset: 2000, animated: false)
+        try flick(view, speed: 3000)
+        let motion = view.layerScrollMotion
+        let plan = try XCTUnwrap(motion.glide.plan)
+        let track = try XCTUnwrap(layer.glideTrack)
+        let animation = try XCTUnwrap(layer.content.animation(forKey: LoomLayerScrolling.glideKey) as? CAKeyframeAnimation)
+        XCTAssertEqual(animation.calculationMode, .discrete)
+        XCTAssertEqual(animation.keyTimes?.count, (animation.values?.count ?? 0) + 1)
+        XCTAssertEqual(animation.keyTimes?.last, 1)
+        XCTAssertLessThanOrEqual(animation.values?.count ?? 0, Int((plan.finish - plan.anchorTime) * 120) + 2)
+        var k = 0.0
+        while plan.anchorTime + k / 120 < plan.finish + 0.05 {
+            let t = plan.anchorTime + k / 120
+            XCTAssertEqual(track.offset(at: layer.content.convertTime(t, from: nil)), plan.offset(at: t), "frame \(k)")
+            k += 1
+        }
+    }
+
+    func testAFlickGlidesOnTheRenderServerWithAppKitsMomentum() throws {
         let (view, _, scroll, layer) = try make()
         view.scroll(scroll, toOffset: 2000, animated: false)
         let motion = view.layerScrollMotion
         try flick(view, speed: 3000)
-        let released = scroll.scrollOffset.y
         XCTAssertTrue(motion.glide.owned, "the release starts Loom's own deceleration")
         XCTAssertNotNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey), "the deceleration is one Core Animation animation")
         let plan = try XCTUnwrap(motion.glide.plan)
-        let distance = plan.rest - plan.anchor
-        XCTAssertEqual(distance, 3.0 * 0.998 / 0.002 * (1 - 0.01 / 3.0), accuracy: 30, "UIKit's projection of a 3 pt/ms release")
-        var offsets: [CGFloat] = [released]
-        try send(view, 0, momentum: 1)
-        for i in 0..<400 {
-            if i < 120 { try send(view, -40, momentum: 2) } else if i == 120 { try send(view, 0, momentum: 3) }
+        let seed = try XCTUnwrap(motion.trackpad?.releaseVelocity)
+        XCTAssertEqual(seed, 3000, accuracy: 1, "the release velocity is the filtered drag velocity, with no threshold or boost")
+        let model = reference(from: plan.anchor, velocity: CGFloat(seed), maxY: scroll.maxScrollOffset)
+        XCTAssertEqual(Double(plan.rest), model.destinationOrigin, accuracy: 1e-9)
+        XCTAssertEqual(model.destinationOrigin - Double(plan.anchor), 1000 * pow(3000.0 / 4000, 4.0 / 3), accuracy: 1, "AppKit's quartic travel of a 3000 pt/s release")
+        var offsets: [CGFloat] = [scroll.scrollOffset.y]
+        for _ in 0..<400 {
             advance(view)
             offsets.append(scroll.scrollOffset.y)
             if !motion.glide.owned { break }
@@ -328,11 +262,122 @@ final class LayerScrollPhysicsTests: XCTestCase {
         for _ in 0..<60 { advance(view) }
         XCTAssertFalse(motion.glide.owned)
         XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
-        XCTAssertEqual(scroll.scrollOffset.y, plan.rest, accuracy: 0.5, "the content rests where UIKit's deceleration stops, whatever the momentum events said")
+        XCTAssertEqual(scroll.scrollOffset.y, plan.rest)
         let steps = zip(offsets, offsets.dropFirst()).map { $1 - $0 }
-        XCTAssertFalse(steps.contains { $0 < -0.01 }, "no frame moves against the fling")
-        let jerk = zip(steps, steps.dropFirst()).map { abs($1 - $0) }.max() ?? 0
-        XCTAssertLessThan(jerk, (steps.first ?? 0) * 0.05 + 0.6, "the speed changes smoothly from frame to frame")
+        XCTAssertFalse(steps.contains { $0 < 0 }, "no frame moves against the fling")
+    }
+
+    func testSystemMomentumDeltasNeverMoveTheContent() throws {
+        let (view, _, scroll, _) = try make()
+        view.scroll(scroll, toOffset: 2000, animated: false)
+        let motion = view.layerScrollMotion
+        try flick(view, speed: 3000)
+        let plan = try XCTUnwrap(motion.glide.plan)
+        try send(view, 0, momentum: 1)
+        for _ in 0..<20 {
+            try send(view, -40, momentum: 2)
+            advance(view)
+            XCTAssertEqual(scroll.scrollOffset.y, plan.offset(at: clock), "the glide alone decides where the content is")
+        }
+        XCTAssertTrue(motion.glide.owned)
+    }
+
+    func testTheSystemMomentumEndFreezesTheGlideWhereItIsShown() throws {
+        let (view, _, scroll, layer) = try make()
+        view.scroll(scroll, toOffset: 2000, animated: false)
+        let motion = view.layerScrollMotion
+        try flick(view, speed: 3000)
+        let plan = try XCTUnwrap(motion.glide.plan)
+        try send(view, 0, momentum: 1)
+        advance(view, frames: 20)
+        XCTAssertTrue(motion.glide.owned)
+        clock += 0.002
+        let shown = plan.offset(at: clock)
+        try send(view, 0, momentum: 3)
+        XCTAssertFalse(motion.glide.owned, "a plain flick's system momentum ends before AppKit's glide does, and the glide stops with it")
+        XCTAssertEqual(scroll.scrollOffset.y, shown, accuracy: 12)
+        let stopped = scroll.scrollOffset.y
+        advance(view, frames: 60)
+        XCTAssertEqual(scroll.scrollOffset.y, stopped)
+        XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
+    }
+
+    func testTheSystemMomentumEndOfAnAcceleratedScrollNeedsSeventyPointsPerSecond() throws {
+        let (view, _, scroll, _) = try make()
+        view.scroll(scroll, toOffset: 2000, animated: false)
+        let motion = view.layerScrollMotion
+        try flick(view, speed: 3000, scrollCount: 3)
+        XCTAssertTrue(motion.glide.owned)
+        try send(view, 0, momentum: 1)
+        advance(view, frames: 40)
+        XCTAssertTrue(motion.glide.owned)
+        try send(view, 0, momentum: 3)
+        XCTAssertTrue(motion.glide.owned, "the averaged momentum velocity is below 70 pt/s, so an accelerated scroll's system end does not cut the glide")
+    }
+
+    func testTheSystemMomentumEndAveragesTheMomentumDeltasOfTheGlide() throws {
+        let (view, _, scroll, _) = try make()
+        view.scroll(scroll, toOffset: 2000, animated: false)
+        let motion = view.layerScrollMotion
+        try flick(view, speed: 3000, scrollCount: 3)
+        XCTAssertTrue(motion.glide.owned)
+        try send(view, -20, momentum: 1)
+        for _ in 0..<40 {
+            advance(view)
+            try send(view, -20, momentum: 2)
+        }
+        advance(view)
+        XCTAssertTrue(motion.glide.owned)
+        try send(view, 0, momentum: 3)
+        XCTAssertFalse(motion.glide.owned, "the momentum deltas keep the averaged velocity at 2400 pt/s, above the 70 pt/s an accelerated scroll needs, although the finger left 0.35 s ago")
+    }
+
+    func testADragPastTheEdgeSwitchesToTheUnacceleratedDeltaOnceStretched() throws {
+        let (view, _, scroll, layer) = try make()
+        layer.contentsScale = 2
+        let probe = try event(10, phase: 2, scrollCount: 50, at: clock)
+        XCTAssertEqual(probe.scrollingDeltaY, 15, "a scroll count of 50 accelerates the 10 pt point delta by half")
+        let geometry = ScrollRubberBandModel.Geometry(minimumOffset: 0, maximumOffset: Double(scroll.maxScrollOffset), clipHeight: Double(scroll.frame.height))
+        try send(view, 0, phase: 128)
+        clock += frame
+        try send(view, 10, phase: 1, scrollCount: 50)
+        view.layerScrollMotion.tick(frame)
+        var reference = ScrollTrackpadGestureModel(origin: 0, geometry: geometry, initialDeltaX: 0, initialDeltaY: 10, timestamp: clock, pointsPerPixel: 0.5)
+        reference.synchronize()
+        XCTAssertEqual(Double(scroll.scrollOffset.y), reference.canonicalOrigin)
+        var sawStretch = false
+        for i in 0..<30 {
+            clock += frame
+            try send(view, 10, phase: 2, scrollCount: 50)
+            view.layerScrollMotion.tick(frame)
+            reference.receive(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 15, unacceleratedDeltaX: 0, unacceleratedDeltaY: 10, timestamp: clock, phase: .changed, scrollCount: 50))
+            reference.synchronize()
+            sawStretch = sawStretch || reference.isStretched
+            XCTAssertEqual(Double(scroll.scrollOffset.y), reference.canonicalOrigin, "event \(i)")
+        }
+        XCTAssertTrue(sawStretch)
+        XCTAssertLessThan(scroll.scrollOffset.y, -10)
+        var accelerated = ScrollTrackpadGestureModel(origin: 0, geometry: geometry, initialDeltaX: 0, initialDeltaY: 10, timestamp: 0, pointsPerPixel: 0.5)
+        accelerated.synchronize()
+        for i in 0..<30 {
+            accelerated.receive(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 15, unacceleratedDeltaX: 0, unacceleratedDeltaY: 15, timestamp: Double(i + 1) * frame, phase: .changed, scrollCount: 50))
+            accelerated.synchronize()
+        }
+        XCTAssertNotEqual(accelerated.canonicalOrigin, reference.canonicalOrigin, "the accelerated delta would stretch further")
+    }
+
+    func testTheSystemMomentumEndLeavesAStretchedGlideAlone() throws {
+        let (view, _, scroll, _) = try make()
+        let maxY = scroll.maxScrollOffset
+        view.scroll(scroll, toOffset: maxY - 400, animated: false)
+        let motion = view.layerScrollMotion
+        try flick(view, speed: 3000)
+        let plan = try XCTUnwrap(motion.glide.plan)
+        let bounce = try XCTUnwrap(plan.bounceTime)
+        while clock < bounce + 0.05 { advance(view) }
+        XCTAssertGreaterThan(scroll.scrollOffset.y, maxY)
+        try send(view, 0, momentum: 3)
+        XCTAssertTrue(motion.glide.owned, "a stretched view ignores the system momentum end")
     }
 
     func testATouchCatchesTheGlideWhereItIsShown() throws {
@@ -354,39 +399,63 @@ final class LayerScrollPhysicsTests: XCTestCase {
         XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
     }
 
+    func testATouchThatLiftsWithoutScrollingLeavesTheCaughtGlideStill() throws {
+        let (view, _, scroll, layer) = try make()
+        view.scroll(scroll, toOffset: 2000, animated: false)
+        let motion = view.layerScrollMotion
+        try flick(view, speed: 3600)
+        try send(view, -30, momentum: 1)
+        for _ in 0..<20 {
+            advance(view)
+            try send(view, -30, momentum: 2)
+        }
+        XCTAssertTrue(motion.glide.owned)
+        clock += 0.002
+        try send(view, 0, phase: 128)
+        XCTAssertFalse(motion.glide.owned)
+        let caught = scroll.scrollOffset.y
+        advance(view, frames: 3)
+        try send(view, 0, phase: 8)
+        XCTAssertFalse(motion.glide.owned, "AppKit drops the caught velocity and the momentum deltas on the touch, so lifting the fingers does not fling again")
+        advance(view, frames: 60)
+        XCTAssertEqual(scroll.scrollOffset.y, caught)
+        XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
+    }
+
     func testRestingBeforeTheLiftReleasesWithoutAGlide() throws {
         let (view, _, scroll, _) = try make()
         view.scroll(scroll, toOffset: 2000, animated: false)
-        try flick(view, speed: 3000, restBeforeLift: 0.15)
+        try flick(view, speed: 3000, restBeforeLift: 0.25)
         let lifted = scroll.scrollOffset.y
-        XCTAssertFalse(view.layerScrollMotion.glide.owned)
+        XCTAssertFalse(view.layerScrollMotion.glide.owned, "an ended event 0.2 s after the last delta releases at zero velocity")
         advance(view, frames: 60)
         XCTAssertEqual(scroll.scrollOffset.y, lifted)
     }
 
-    func testAFlickIntoTheBottomBouncesOnUIKitsSpring() throws {
+    func testAShortRestBeforeTheLiftStillFlings() throws {
+        let (view, _, scroll, _) = try make()
+        view.scroll(scroll, toOffset: 2000, animated: false)
+        try flick(view, speed: 3000, restBeforeLift: 0.1)
+        XCTAssertTrue(view.layerScrollMotion.glide.owned, "AppKit has no resting timeout shorter than 0.2 s")
+    }
+
+    func testAFlickIntoTheBottomBouncesOnTheElasticCurve() throws {
         let (view, _, scroll, _) = try make()
         let maxY = scroll.maxScrollOffset
         view.scroll(scroll, toOffset: maxY - 400, animated: false)
         let motion = view.layerScrollMotion
         try flick(view, speed: 3000)
         let plan = try XCTUnwrap(motion.glide.plan)
-        let impact = try XCTUnwrap(plan.impact)
-        let spring = try XCTUnwrap(impact.spring)
-        XCTAssertEqual(impact.edge, maxY)
+        let bounce = try XCTUnwrap(plan.bounceTime)
         var peak: CGFloat = 0
         var worst: CGFloat = 0
         for _ in 0..<400 {
             advance(view)
-            let over = scroll.scrollOffset.y - maxY
-            peak = max(peak, over)
-            if clock > impact.time, motion.glide.owned {
-                let expected = LoomScrollPhysics.spring(from: 0, velocity: spring.velocity, ms: CGFloat(clock - impact.time) * 1000).offset
-                worst = max(worst, abs(over - expected))
-            }
+            peak = max(peak, scroll.scrollOffset.y - maxY)
+            if motion.glide.owned, clock > bounce { worst = max(worst, abs(scroll.scrollOffset.y - plan.offset(at: clock))) }
         }
         XCTAssertGreaterThan(peak, 5, "the content stretches past the end")
-        XCTAssertLessThan(worst, 1, "the stretch follows UIKit's bounce")
+        XCTAssertEqual(worst, 0, "the stretch follows the Cates curve")
         XCTAssertEqual(scroll.scrollOffset.y, maxY)
         XCTAssertFalse(motion.glide.owned)
     }
@@ -402,26 +471,27 @@ final class LayerScrollPhysicsTests: XCTestCase {
             try send(view, 5, phase: 2)
             advance(view)
         }
-        clock += 0.1
+        clock += 0.3
         let pulled = scroll.scrollOffset.y
-        XCTAssertEqual(pulled, -LoomScrollPhysics.rubberBand(200, dimension: 400), accuracy: 1)
+        XCTAssertEqual(pulled, -floor(400 * (1 - 1 / (1 + 0.075 * 200 / 400))), "AppKit's whole-point hyperbolic stretch of a 200 pt pull")
         try send(view, 0, phase: 4)
         XCTAssertTrue(motion.glide.owned, "the return is a render-server animation")
         XCTAssertNotNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
-        let start = clock
+        let plan = try XCTUnwrap(motion.glide.plan)
+        XCTAssertEqual(plan.anchor, pulled)
+        XCTAssertEqual(plan.momentum.initialVelocity, 0)
         var worst: CGFloat = 0
         for _ in 0..<200 {
             advance(view)
             guard motion.glide.owned else { break }
-            let expected = pulled * pow(0.99, CGFloat(clock - start) * 1000)
-            worst = max(worst, abs(scroll.scrollOffset.y - expected))
+            worst = max(worst, abs(scroll.scrollOffset.y - plan.offset(at: clock)))
         }
         for _ in 0..<60 { advance(view) }
-        XCTAssertLessThan(worst, 1, "UIKit's 0.99 per ms return")
+        XCTAssertEqual(worst, 0)
         XCTAssertEqual(scroll.scrollOffset.y, 0)
     }
 
-    func testFlicksBeforeTheGlideEndsTravelFarther() throws {
+    func testFlicksInARowTravelTheSameDistance() throws {
         let (view, _, scroll, _) = try make(rows: 3000)
         view.scroll(scroll, toOffset: 1000, animated: false)
         let motion = view.layerScrollMotion
@@ -432,11 +502,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             distances.append(plan.rest - plan.anchor)
             advance(view, frames: 20)
         }
-        XCTAssertGreaterThan(distances[3], distances[0] * 1.5, "the fourth flick in a row is accelerated")
-        advance(view, frames: 600)
-        try flick(view, speed: 3000, events: 12)
-        let plan = try XCTUnwrap(motion.glide.plan)
-        XCTAssertEqual(plan.rest - plan.anchor, distances[0], accuracy: 5, "a flick after the glide ended starts over")
+        for d in distances.dropFirst() { XCTAssertEqual(d, distances[0], accuracy: 1, "AppKit has no streak multiplier") }
     }
 
     func testAProgrammaticScrollOrAWheelStopsTheGlide() throws {
@@ -476,6 +542,22 @@ final class LayerScrollPhysicsTests: XCTestCase {
         XCTAssertEqual(live, [true, false], "the gesture is over, so the live scroll ends; a history that stays in its tracking state places every later message without motion")
     }
 
+    func testAProgrammaticScrollDuringTheBounceEndsTheGlideAtTheTarget() throws {
+        let (view, _, scroll, layer) = try make()
+        let maxY = scroll.maxScrollOffset
+        view.scroll(scroll, toOffset: maxY - 400, animated: false)
+        let motion = view.layerScrollMotion
+        try flick(view, speed: 3000)
+        let bounce = try XCTUnwrap(motion.glide.plan?.bounceTime)
+        while clock < bounce + 0.05 { advance(view) }
+        XCTAssertGreaterThan(scroll.scrollOffset.y, maxY)
+        view.scroll(scroll, toOffset: 500, animated: false)
+        XCTAssertFalse(motion.glide.owned)
+        XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
+        advance(view, frames: 60)
+        XCTAssertEqual(scroll.scrollOffset.y, 500)
+    }
+
     func testContentShiftedUnderTheGlideCarriesItsDestination() throws {
         let (view, _, scroll, layer) = try make(rows: 600)
         view.scroll(scroll, toOffset: 2000, animated: false)
@@ -489,5 +571,23 @@ final class LayerScrollPhysicsTests: XCTestCase {
         XCTAssertEqual(after - before, 400, accuracy: 0.5)
         for _ in 0..<400 { advance(view) }
         XCTAssertEqual(scroll.scrollOffset.y, after, accuracy: 0.5)
+    }
+
+    func testAnInelasticEdgeStopsTheDragAndTheFling() throws {
+        let (view, _, scroll, _) = try make(modifier: ".elastic(\"none\")")
+        let motion = view.layerScrollMotion
+        try send(view, 0, phase: 128)
+        clock += frame
+        try send(view, 20, phase: 1)
+        for _ in 0..<10 {
+            clock += frame
+            try send(view, 20, phase: 2)
+            view.layerScrollMotion.tick(frame)
+        }
+        XCTAssertEqual(scroll.scrollOffset.y, 0, "a stiff top edge does not stretch")
+        clock += frame
+        try send(view, 0, phase: 4)
+        XCTAssertFalse(motion.glide.owned)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
     }
 }

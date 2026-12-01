@@ -1,67 +1,135 @@
 import AppKit
 import LoomCore
 
+extension NSEvent {
+    var loomTrackpadSample: ScrollGestureVelocityModel.Event {
+        let source = cgEvent
+        let unacceleratedX = source.map { Double($0.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)) } ?? Double(scrollingDeltaX)
+        let unacceleratedY = source.map { Double($0.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)) } ?? Double(scrollingDeltaY)
+        let count = source.map { Int($0.getIntegerValueField(.scrollWheelEventScrollCount)) } ?? 0
+        return ScrollGestureVelocityModel.Event(
+            acceleratedDeltaX: Double(scrollingDeltaX),
+            acceleratedDeltaY: Double(scrollingDeltaY),
+            unacceleratedDeltaX: unacceleratedX,
+            unacceleratedDeltaY: unacceleratedY,
+            timestamp: timestamp,
+            phase: ScrollGestureVelocityModel.Phase(rawValue: phase.rawValue),
+            momentumPhase: ScrollGestureVelocityModel.Phase(rawValue: momentumPhase.rawValue),
+            scrollCount: count
+        )
+    }
+}
+
 extension LoomLayerScrollMotion {
-    func physicsWheel(_ event: NSEvent) -> Bool {
-        let phase = event.phase, momentum = event.momentumPhase
-        if phase.isEmpty, !momentum.isEmpty {
-            if LoomLayerScrolling.logsMomentum {
-                NSLog("loom.momentum t=%.5f dy=%.3f momentum=%lu glide=%d", event.timestamp, Double(-event.scrollingDeltaY), momentum.rawValue, glide.owned ? 1 : 0)
-            }
-            return true
+    func absorbSystemMomentum(_ event: NSEvent) -> Bool {
+        let momentum = event.momentumPhase
+        guard event.phase.isEmpty, !momentum.isEmpty else { return false }
+        if LoomLayerScrolling.logsMomentum {
+            NSLog("loom.momentum t=%.5f dy=%.3f momentum=%lu glide=%d", event.timestamp, Double(-event.scrollingDeltaY), momentum.rawValue, glide.owned ? 1 : 0)
         }
-        let touches = phase.contains(.mayBegin) || (phase.contains(.began) && !physicsTouching)
-        if touches, event.hasPreciseScrollingDeltas {
-            let now = glide.now?() ?? CACurrentMediaTime()
-            let decelerating = glide.owned && (glide.plan.map { now < $0.decelerationEnd } ?? false)
-            if !decelerating { physicsRelease.resetStreakAfterDeceleration() }
-            physicsRelease.beginTouchTracking(at: event.timestamp)
-            physicsTracker.begin(at: phase.contains(.mayBegin) ? event.timestamp : nil)
-            physicsTouching = true
+        guard glide.owned, trackpad != nil else { return true }
+        trackpad?.receive(event.loomTrackpadSample)
+        guard momentum.contains(.ended) || momentum.contains(.cancelled), let e = glide.element, let model = trackpad else { return true }
+        var shown = e.scrollOffset.y
+        if let layer = e.renderObject as? ScrollLayer, let track = layer.glideTrack {
+            shown = track.offset(at: layer.content.convertTime(glide.now?() ?? CACurrentMediaTime(), from: nil))
         }
-        if glide.owned {
-            stopGlide(touching: !phase.isEmpty, reason: phase.isEmpty ? "wheel" : "gesture phase=\(phase.rawValue)")
+        if model.systemMomentumEndFreezesGlide(atShownOrigin: Double(shown)) {
+            stopGlide(touching: true, reason: "system-momentum-end")
         }
-        if phase.contains(.ended) || phase.contains(.cancelled) { physicsTouching = false }
-        return false
+        return true
     }
 
-    func trackPhysicsGesture(_ event: NSEvent) {
-        let phase = event.phase
-        guard event.hasPreciseScrollingDeltas, phase.contains(.began) || phase.contains(.changed) else { return }
-        if phase.contains(.began) { physicsRelease.beginGesture() }
-        physicsTracker.move(by: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY), at: event.timestamp)
-        physicsRelease.note(recognizerVelocity: physicsTracker.velocity, translation: physicsTracker.translation)
+    func trackpadGeometry(_ e: Element) -> ScrollRubberBandModel.Geometry {
+        let far = Double(LoomLayerScrolling.unboundedEdge)
+        let maxY = Double(e.maxScrollOffset)
+        return ScrollRubberBandModel.Geometry(
+            minimumOffset: bounces(e, top: true) ? 0 : -far,
+            maximumOffset: bounces(e, top: false) ? maxY : maxY + far,
+            clipHeight: Double(e.frame.height)
+        )
     }
 
-    func releaseVelocity(at t: TimeInterval) -> CGPoint {
-        guard let moved = physicsTracker.lastMoveTime, t - moved <= LoomScrollPhysics.restingFingerTimeout else { return .zero }
-        return physicsTracker.velocity
+    func beginTrackpad(_ e: Element, _ sample: ScrollGestureVelocityModel.Event) {
+        let scale = max(1, (e.renderObject as? CALayer)?.contentsScale ?? 2)
+        trackpad = ScrollTrackpadGestureModel(
+            origin: Double(e.scrollOffset.y),
+            geometry: trackpadGeometry(e),
+            initialDeltaX: sample.unacceleratedDeltaX,
+            initialDeltaY: sample.unacceleratedDeltaY,
+            timestamp: sample.timestamp,
+            pointsPerPixel: Double(1 / scale)
+        )
+        trackpadElement = e
     }
 
-    func releasePhysics(_ e: Element, _ s: State, at t: TimeInterval) {
-        let outcome = physicsRelease.release(recognizerVelocity: releaseVelocity(at: t), at: t)
-        physicsTouching = false
-        var velocity: CGFloat = 0
-        var vScale: CGFloat = 1
-        if case let .decelerate(v, scale) = outcome {
-            velocity = v.y
-            vScale = scale
+    func synchronizeDeferredTrackpad() {
+        guard trackpadDirty else { return }
+        trackpadDirty = false
+        guard let e = trackpadElement, e.rendered else { return }
+        synchronizeTrackpad(e)
+    }
+
+    private func alignTrackpad(with e: Element) {
+        trackpad?.geometry = trackpadGeometry(e)
+        let shown = Double(e.scrollOffset.y)
+        if let origin = trackpad?.canonicalOrigin, abs(origin - shown) > 1e-6 {
+            trackpad?.moveCanonicalOrigin(to: shown)
         }
-        if velocity != 0 || s.visual != 0 || e.overscrollY != 0, startPhysicsGlide(e, s, velocity: velocity, vScale: vScale) { return }
-        if s.visual != 0 {
-            beginSpring(s, velocity: velocity)
+    }
+
+    private func clampedToStiffEdges(_ e: Element, _ y: CGFloat) -> CGFloat {
+        let lower: CGFloat = bounces(e, top: true) ? -.infinity : 0
+        let upper: CGFloat = bounces(e, top: false) ? .infinity : e.maxScrollOffset
+        return min(max(y, lower), upper)
+    }
+
+    func synchronizeTrackpad(_ e: Element) {
+        trackpadDirty = false
+        guard trackpad != nil else { return }
+        alignTrackpad(with: e)
+        guard let tick = trackpad?.synchronize() else { return }
+        let origin = CGFloat(tick.canonicalOrigin)
+        let clamped = clampedToStiffEdges(e, origin)
+        if clamped != origin { trackpad?.moveCanonicalOrigin(to: Double(clamped)) }
+        move(e, to: clamped)
+    }
+
+    private func move(_ e: Element, to y: CGFloat) {
+        guard let view else { return }
+        let before = e.scrollOffset.y
+        guard y != before else { return }
+        let maxY = e.maxScrollOffset
+        if before >= 0, before <= maxY, y >= 0, y <= maxY {
+            view.scrollByUser(e, by: y - before)
+        } else {
+            place(e, y)
         }
+        (e.renderObject as? ScrollLayer)?.flashIndicator()
+    }
+
+    func releaseTrackpad(_ e: Element, _ s: State) {
+        guard trackpad != nil else {
+            scheduleLiveEnd(s, e)
+            return
+        }
+        alignTrackpad(with: e)
+        guard let lift = trackpad?.lift() else { return }
+        move(e, to: clampedToStiffEdges(e, CGFloat(lift.origin)))
+        let seed = CGFloat(lift.velocity)
+        let outOfBounds = e.overscrollY != 0
+        if seed != 0 || outOfBounds, startPhysicsGlide(e, velocity: seed) { return }
+        if outOfBounds { place(e, min(max(0, e.scrollOffset.y), e.maxScrollOffset), force: true) }
         scheduleLiveEnd(s, e)
     }
 
     @discardableResult
-    func startPhysicsGlide(_ e: Element, _ s: State, velocity v: CGFloat, vScale: CGFloat) -> Bool {
+    func startPhysicsGlide(_ e: Element, velocity v: CGFloat) -> Bool {
         guard let view, e.rendered, let layer = e.renderObject as? ScrollLayer, !layer.horizontal else { return false }
         if glide.owned { stopGlide(touching: true, reason: "release") }
         let t = glide.now?() ?? CACurrentMediaTime()
         let model = e.scrollOffset.y
-        let plan = glidePlan(e, layer, at: t, from: model, velocity: v, vScale: vScale)
+        let plan = glidePlan(e, layer, at: t, from: model, velocity: v)
         guard plan.finish > t else { return false }
         glide.release()
         glide.element = e
@@ -75,12 +143,10 @@ extension LoomLayerScrollMotion {
         glide.plan = plan
         glide.reason = "release"
         LoomTraceClock.glideActive = true
-        s.springing = false
-        s.raw = 0
         gliding = true
         lastInput = CACurrentMediaTime()
         if LoomGlideTrace.enabled {
-            LoomGlideTrace.log("physics v=\(String(format: "%.3f", Double(v))) vScale=\(String(format: "%.2f", Double(vScale))) model=\(LoomGlideTrace.f(model)) rest=\(LoomGlideTrace.f(plan.rest)) impact=\(plan.impact.map { LoomGlideTrace.f($0.edge) } ?? "-") finish=\(String(format: "%.3f", plan.finish - t))")
+            LoomGlideTrace.log("physics v=\(String(format: "%.1f", Double(v))) model=\(LoomGlideTrace.f(model)) rest=\(LoomGlideTrace.f(plan.rest)) bounce=\(plan.bounceTime.map { String(format: "%.3f", $0 - t) } ?? "-") finish=\(String(format: "%.3f", plan.finish - t))")
         }
         LoomFrameCommit.frame(bracket: true) { _ = tickGlide() }
         startFrames()

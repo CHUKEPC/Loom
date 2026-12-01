@@ -2,23 +2,10 @@ import AppKit
 import LoomCore
 
 public enum LoomLayerScrolling {
-    static var rubberCoefficient: CGFloat { LoomScrollPhysics.rubberBandCoefficient }
+    static let unboundedEdge: CGFloat = 1e8
     static let lineScroll: CGFloat = 24
     static let liveEndDelay: Double = 0.05
     static let scrollSettle: Double = 9.23
-
-    static func rubber(_ x: CGFloat, dimension d: CGFloat) -> CGFloat {
-        guard d > 0, x != 0 else { return 0 }
-        let v = (1 - 1 / (abs(x) * rubberCoefficient / d + 1)) * d
-        return x < 0 ? -v : v
-    }
-
-    static func unrubber(_ v: CGFloat, dimension d: CGFloat) -> CGFloat {
-        guard d > 0, v != 0 else { return 0 }
-        let a = min(abs(v), d * 0.999)
-        let x = (1 / (1 - a / d) - 1) * d / rubberCoefficient
-        return v < 0 ? -x : x
-    }
 
     static func scrollAnimation(duration: Double) -> CASpringAnimation {
         let w = scrollSettle / max(0.05, duration)
@@ -45,13 +32,6 @@ extension Element {
 final class LoomLayerScrollMotion {
     final class State {
         weak var element: Element?
-        var raw: CGFloat = 0
-        var visual: CGFloat = 0
-        var springFrom: CGFloat = 0
-        var springVelocity: CGFloat = 0
-        var springTime: CGFloat = 0
-        var springing = false
-        var tracking = false
         var live = false
         var liveEnd: DispatchWorkItem?
         init(_ e: Element) { element = e }
@@ -60,7 +40,6 @@ final class LoomLayerScrollMotion {
     struct Pending {
         weak var element: Element?
         var dy: CGFloat
-        let bounce: Bool
     }
 
     static let idleHold: CFTimeInterval = 0.1
@@ -79,9 +58,9 @@ final class LoomLayerScrollMotion {
     var gliding = false
     var lastInput: CFTimeInterval = 0
     let glide = LoomLayerGlide()
-    var physicsRelease = LoomScrollRelease()
-    var physicsTracker = LoomScrollVelocityTracker()
-    var physicsTouching = false
+    var trackpad: ScrollTrackpadGestureModel?
+    weak var trackpadElement: Element?
+    var trackpadDirty = false
     var scheduleLiveEndWork: (Double, DispatchWorkItem) -> Void = {
         DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
     }
@@ -115,114 +94,99 @@ final class LoomLayerScrollMotion {
         return top ? e.style.elastic.top : e.style.elastic.bottom
     }
 
-    private func movedElsewhere(_ s: State, _ e: Element) -> Bool {
-        let side = s.visual != 0 ? s.visual : s.springing ? s.springVelocity : 0
-        if side < 0 { return abs(e.scrollOffset.y - s.visual) > 0.5 }
-        if side > 0 { return abs(e.scrollOffset.y - e.maxScrollOffset - s.visual) > 0.5 }
-        return abs(e.overscrollY - s.visual) > 0.5
-    }
-
-    private func reconcile(_ s: State, _ e: Element) {
-        let actual = e.overscrollY
-        guard movedElsewhere(s, e) else {
-            if abs(e.overscrollY - s.visual) > 0.5 { apply(s, e, s.visual, force: true) }
-            return
-        }
-        s.springing = false
-        s.visual = actual
-        s.raw = LoomLayerScrolling.unrubber(actual, dimension: e.frame.height)
-    }
-
     func wheel(_ event: NSEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
-        if physicsWheel(event) { return true }
-        trackPhysicsGesture(event)
-        if deferredToFrames(event) { return wheelStep(event, at: p, scrolling: target) }
+        if absorbSystemMomentum(event) { return true }
+        let gesture = event.hasPreciseScrollingDeltas && !event.phase.isEmpty
+        if !gesture, glide.owned { stopGlide(touching: false, reason: "wheel") }
+        func step() -> Bool {
+            gesture ? gestureStep(event, at: p, scrolling: target) : wheelStep(event, at: p, scrolling: target)
+        }
+        if deferredToFrames(event) { return step() }
         var handled = false
         let clock = view?.frameClock
         let started = clock?.paces == true ? CACurrentMediaTime() : 0
-        LoomFrameCommit.frame(bracket: event.scrollingDeltaY != 0) { handled = wheelStep(event, at: p, scrolling: target) }
+        LoomFrameCommit.frame(bracket: event.scrollingDeltaY != 0) { handled = step() }
         if started > 0 { clock?.noteWork(CACurrentMediaTime() - started) }
         return handled
     }
 
     private func deferredToFrames(_ event: NSEvent) -> Bool {
         guard let view else { return false }
-        let gesture = !event.phase.isEmpty
-        let steady = !gesture || event.phase == .changed
+        let steady = event.phase.isEmpty || event.phase == .changed
         return steady && view.canDeferToFrames
     }
 
     private func wheelStep(_ event: NSEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         guard let view else { return false }
-        let phase = event.phase
-        let precise = event.hasPreciseScrollingDeltas
-        let gesture = !phase.isEmpty
-        let bouncing = precise && gesture && view.scrollElasticity != .none
-        if phase.contains(.began) || phase.contains(.mayBegin) || !gesture {
-            latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing)
-        }
-        guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered else { return false }
-        let s = state(e)
-        reconcile(s, e)
-        let dy = -(precise ? event.scrollingDeltaY : event.scrollingDeltaY * LoomLayerScrolling.lineScroll)
-        let canBounce = bouncing && bounces(e)
+        latched = target ?? view.layerScrollTarget(at: p)
+        guard let e = latched, e.rendered else { return false }
+        let dy = -(event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * LoomLayerScrolling.lineScroll)
         lastInput = CACurrentMediaTime()
-        if phase.contains(.began) {
-            tracking = true
-            lastDirectStep = CACurrentMediaTime()
-        }
-        let lifted = phase.contains(.ended) || phase.contains(.cancelled)
-        if lifted { tracking = false }
-
-        let steady = !gesture || phase == .changed
-        if steady, view.canDeferToFrames, !stepsDirectly(gesture: gesture) {
-            if let p = pending, p.element === e, p.bounce == canBounce {
+        if view.canDeferToFrames {
+            if let p = pending, p.element === e {
                 var queued = p.dy
                 if (queued < 0 && dy > 0) || (queued > 0 && dy < 0) {
                     let maximum = e.maxScrollOffset
                     let residual = (e.renderObject as? ScrollLayer)?.residualOffsetY() ?? 0
-                    let offset = min(max(0, e.scrollOffset.y + residual), maximum) + s.raw
-                    if !canBounce || !e.style.elastic.top {
-                        queued = max(queued, -offset)
-                    }
-                    if !canBounce || !e.style.elastic.bottom {
-                        queued = min(queued, maximum - offset)
-                    }
+                    let offset = min(max(0, e.scrollOffset.y + residual), maximum)
+                    queued = min(max(queued, -offset), maximum - offset)
                 }
                 pending?.dy = queued + dy
             } else {
                 flush()
-                pending = Pending(element: e, dy: dy, bounce: canBounce)
+                pending = Pending(element: e, dy: dy)
             }
             startFrames()
             return true
         }
-        if lifted, precise { flush() } else { flushBlended() }
+        flushBlended()
+        if dy != 0 { scrollByWheel(dy, on: e) }
+        return true
+    }
 
-        if phase.contains(.mayBegin) || phase.contains(.began) {
-            s.tracking = true
-            if s.springing {
-                s.springing = false
-                s.raw = LoomLayerScrolling.unrubber(s.visual, dimension: e.frame.height)
-            }
-            if phase.contains(.began) { beginLive(s, e) }
+    private func gestureStep(_ event: NSEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
+        guard let view else { return false }
+        let phase = event.phase
+        let bouncing = view.scrollElasticity != .none
+        if phase.contains(.began) || phase.contains(.mayBegin) {
+            latched = target ?? view.layerScrollTarget(at: p, bouncing: bouncing)
         }
-        if dy != 0 { consume(dy, on: e, state: s, bounce: canBounce) }
+        guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered, e.frame.height > 0 else { return false }
+        if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
+        let s = state(e)
+        lastInput = CACurrentMediaTime()
+        let sample = event.loomTrackpadSample
+        if phase.contains(.mayBegin) {
+            beginTrackpad(e, sample)
+            return true
+        }
+        if phase.contains(.began) || trackpad == nil || trackpadElement !== e {
+            beginTrackpad(e, sample)
+        } else {
+            trackpad?.receive(sample)
+        }
+        if phase.contains(.began) {
+            tracking = true
+            lastDirectStep = CACurrentMediaTime()
+            beginLive(s, e)
+        }
+        let lifted = phase.contains(.ended) || phase.contains(.cancelled)
+        if phase == .changed, view.canDeferToFrames, !stepsDirectly(gesture: true) {
+            trackpadDirty = true
+            startFrames()
+            return true
+        }
+        synchronizeTrackpad(e)
         if lifted {
-            s.tracking = false
-            if precise {
-                releasePhysics(e, s, at: event.timestamp)
-            } else {
-                if s.visual != 0 { beginSpring(s) }
-                scheduleLiveEnd(s, e)
-            }
+            tracking = false
+            releaseTrackpad(e, s)
         }
         if tracking || gliding, view.canDeferToFrames { startFrames() }
         return true
     }
 
     private func stepsDirectly(gesture: Bool) -> Bool {
-        guard gesture, !framesPrimed, pending == nil, let clock = view?.frameClock else { return false }
+        guard gesture, !framesPrimed, pending == nil, !trackpadDirty, let clock = view?.frameClock else { return false }
         let native = clock.framePeriod > 0 ? clock.framePeriod / Double(max(1, clock.rateDivisor)) : 1.0 / 120
         let now = CACurrentMediaTime()
         guard now - lastDirectStep >= native * 0.75 else { return false }
@@ -230,8 +194,10 @@ final class LoomLayerScrollMotion {
         return true
     }
 
-    private var pendingStep: (element: Element, offset: CGFloat, dy: CGFloat)? {
-        pending.flatMap { p in p.element.map { (element: $0, offset: $0.scrollOffset.y, dy: p.dy) } }
+    private var pendingStep: (element: Element, offset: CGFloat, dy: CGFloat?)? {
+        if let p = pending, let e = p.element { return (e, e.scrollOffset.y, p.dy) }
+        if trackpadDirty, let e = trackpadElement { return (e, e.scrollOffset.y, nil) }
+        return nil
     }
 
     private func flushBlended() {
@@ -241,56 +207,24 @@ final class LoomLayerScrollMotion {
     }
 
     func flush() {
+        synchronizeDeferredTrackpad()
         guard let p = pending else { return }
         pending = nil
-        guard let e = p.element, e.rendered else { return }
-        let s = state(e)
-        if p.dy != 0 { consume(p.dy, on: e, state: s, bounce: p.bounce) }
+        guard let e = p.element, e.rendered, p.dy != 0 else { return }
+        scrollByWheel(p.dy, on: e)
     }
 
-    private func consume(_ dy: CGFloat, on e: Element, state s: State, bounce: Bool) {
+    private func scrollByWheel(_ dy: CGFloat, on e: Element) {
         guard let view else { return }
-        let stretch: CGFloat = 1
-        var rest = dy
-        if s.raw != 0 {
-            let back = s.raw > 0 ? max(-s.raw, min(0, rest)) : min(-s.raw, max(0, rest))
-            s.raw += back
-            rest -= back
-            if abs(s.raw) < 0.01 { s.raw = 0 }
-            if (s.raw > 0 && rest > 0) || (s.raw < 0 && rest < 0) {
-                s.raw += rest * stretch
-                rest = 0
-            }
-        }
-        var restored = false
-        if rest != 0 {
-            if e.overscrollY != 0 {
-                e.scrollOffset.y = min(max(0, e.scrollOffset.y), e.maxScrollOffset)
-                restored = true
-            }
-            let before = e.scrollOffset.y
-            let maxY = e.maxScrollOffset
-            let target = before + rest
-            view.scrollByUser(e, by: rest)
-            if e.scrollOffset.y != before { restored = false }
-            (e.renderObject as? ScrollLayer)?.flashIndicator()
-            if bounce {
-                if target < 0, e.scrollOffset.y <= 0.5, bounces(e, top: true) { s.raw += target * stretch }
-                else if target > maxY, e.scrollOffset.y >= maxY - 0.5, bounces(e, top: false) { s.raw += (target - maxY) * stretch }
-            }
-        }
-        if !bounce { s.raw = 0 }
-        apply(s, e, LoomLayerScrolling.rubber(s.raw, dimension: e.frame.height), force: restored)
+        if e.overscrollY != 0 { place(e, min(max(0, e.scrollOffset.y), e.maxScrollOffset), force: true) }
+        view.scrollByUser(e, by: dy)
+        (e.renderObject as? ScrollLayer)?.flashIndicator()
     }
 
-    func apply(_ s: State, _ e: Element, _ v: CGFloat, force: Bool = false) {
+    func place(_ e: Element, _ y: CGFloat, force: Bool = false) {
         guard let view else { return }
-        let scale = max(1, (e.renderObject as? CALayer)?.contentsScale ?? 2)
-        let v = (v * scale).rounded() / scale
-        s.visual = v
         let maxY = e.maxScrollOffset
-        let y = v < 0 ? v : v > 0 ? maxY + v : min(max(0, e.scrollOffset.y), maxY)
-        if v != 0, !e.elasticOffsets { e.elasticOffsets = true }
+        if (y < 0 || y > maxY), !e.elasticOffsets { e.elasticOffsets = true }
         guard y != e.scrollOffset.y || force else { return }
         view.releaseHeldPositionForNavigation(e)
         e.scrollOffset.y = y
@@ -298,15 +232,6 @@ final class LoomLayerScrollMotion {
         view.scrollMotionStep = true
         view.applyScroll(e)
         view.scrollMotionStep = false
-    }
-
-    func beginSpring(_ s: State, velocity: CGFloat = 0) {
-        s.springing = true
-        s.springFrom = s.visual
-        s.springVelocity = velocity
-        s.springTime = 0
-        s.raw = 0
-        startFrames()
     }
 
     func startFrames() {
@@ -317,7 +242,7 @@ final class LoomLayerScrollMotion {
 
     func tick(_ dt: Double) {
         framesPrimed = true
-        let active = pending != nil || glide.wantsFrame || states.values.contains { $0.springing }
+        let active = pending != nil || trackpadDirty || glide.wantsFrame
         LoomFrameCommit.tick(active: active) { tickStep(dt) }
     }
 
@@ -329,40 +254,20 @@ final class LoomLayerScrollMotion {
         let flushed = traced ? CACurrentMediaTime() : 0
         var active = false
         for (id, s) in states {
-            guard let e = s.element else {
+            if s.element == nil {
                 s.liveEnd?.cancel()
                 states[id] = nil
-                continue
-            }
-            guard s.springing else { continue }
-            if movedElsewhere(s, e) {
-                s.springing = false
-                s.visual = e.overscrollY
-                if s.visual != 0, !s.tracking {
-                    beginSpring(s)
-                    active = true
-                }
-                continue
-            }
-            s.springTime += CGFloat(min(dt, 1.0 / 30))
-            let spring = LoomScrollPhysics.spring(from: s.springFrom, velocity: s.springVelocity, ms: s.springTime * 1000)
-            if abs(spring.velocity) < LoomScrollPhysics.velocityFloor, abs(spring.offset) <= LoomScrollPhysics.settleTolerance {
-                s.springing = false
-                apply(s, e, 0)
-            } else {
-                apply(s, e, spring.offset)
-                active = true
             }
         }
-        let springs = traced ? CACurrentMediaTime() : 0
+        let reaped = traced ? CACurrentMediaTime() : 0
         if tickGlide() { active = true }
         let glided = traced ? CACurrentMediaTime() : 0
         if let paced { blendPacedStep(paced.element, from: paced.offset, by: paced.dy) }
         if traced, CACurrentMediaTime() - began > 0.004 {
-            LoomGlideTrace.log("scroll.tick total=\(String(format: "%.2f", (CACurrentMediaTime() - began) * 1000)) flush=\(String(format: "%.2f", (flushed - began) * 1000)) springs=\(String(format: "%.2f", (springs - flushed) * 1000)) glide=\(String(format: "%.2f", (glided - springs) * 1000)) blend=\(String(format: "%.2f", (CACurrentMediaTime() - glided) * 1000))")
+            LoomGlideTrace.log("scroll.tick total=\(String(format: "%.2f", (CACurrentMediaTime() - began) * 1000)) flush=\(String(format: "%.2f", (flushed - began) * 1000)) glide=\(String(format: "%.2f", (glided - reaped) * 1000)) blend=\(String(format: "%.2f", (CACurrentMediaTime() - glided) * 1000))")
         }
         let hold = tracking || gliding ? LoomLayerScrollMotion.gestureHold : LoomLayerScrollMotion.idleHold
-        if !active, pending == nil, CACurrentMediaTime() - lastInput > hold {
+        if !active, pending == nil, !trackpadDirty, CACurrentMediaTime() - lastInput > hold {
             tracking = false
             gliding = false
             stopFrames?()
@@ -400,10 +305,10 @@ final class LoomLayerScrollMotion {
     func reset(_ e: Element) {
         resetGlide(e)
         if pending?.element === e { pending = nil }
-        guard let s = states[ObjectIdentifier(e)] else { return }
-        s.raw = 0
-        s.springing = false
-        s.visual = 0
+        if trackpadElement === e {
+            trackpad = nil
+            trackpadDirty = false
+        }
     }
 
     private func scrollerTarget(at p: CGPoint) -> (Element, ScrollLayer, CGRect)? {

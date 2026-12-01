@@ -43,6 +43,10 @@ final class LayerScrollTests: XCTestCase {
         return (view, window)
     }
 
+    private func appKitStretch(_ pulled: CGFloat, clip: CGFloat) -> CGFloat {
+        -floor(clip * (1 - 1 / (1 + 0.075 * pulled / clip)))
+    }
+
     private func gesture(_ dy: Int32, phase: Int64 = 2, momentum: Int64 = 0) throws -> NSEvent {
         let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
@@ -81,8 +85,8 @@ final class LayerScrollTests: XCTestCase {
         wheel(view, try gesture(0, phase: 1), at: p)
         for _ in 0..<5 { wheel(view, try gesture(40), at: p) }
         let x: CGFloat = 200
-        let expected = -LoomLayerScrolling.rubber(x, dimension: scroll.frame.height)
-        XCTAssertEqual(scroll.scrollOffset.y, expected, accuracy: 1, "the rubber band is the native curve of the drag past the edge")
+        let expected = appKitStretch(x, clip: scroll.frame.height)
+        XCTAssertEqual(scroll.scrollOffset.y, expected, "the rubber band is AppKit's whole-point hyperbolic curve of the drag past the edge")
         XCTAssertLessThan(scroll.scrollOffset.y, -10, "the chat list's archive reveal sees y < -10")
         XCTAssertEqual(seen.last ?? 0, scroll.scrollOffset.y, "scroll observers see the stretched offset")
         let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
@@ -295,12 +299,15 @@ final class LayerScrollTests: XCTestCase {
         XCTAssertEqual(top.height, (320 * 400 / scroll.contentSize.height * 2).rounded() / 2, accuracy: 0.5)
     }
 
-    func testTheRubberBandResistsFromTheFirstDeltaPastTheEdge() {
-        let d: CGFloat = 640
-        let first = LoomLayerScrolling.rubber(4, dimension: d)
-        XCTAssertGreaterThan(first, 0)
-        XCTAssertLessThan(first, 4 * LoomLayerScrolling.rubberCoefficient * 1.01)
-        XCTAssertLessThan(LoomLayerScrolling.rubber(400, dimension: d), 400 * LoomLayerScrolling.rubberCoefficient)
+    func testTheFirstWholePointOfStretchAppearsAfterTheDeadZone() throws {
+        let (view, _) = try make(source())
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let p = CGPoint(x: 100, y: 100)
+        wheel(view, try gesture(0, phase: 1), at: p)
+        for _ in 0..<3 { wheel(view, try gesture(4), at: p) }
+        XCTAssertEqual(scroll.scrollOffset.y, 0, "12 pt of pull stays inside the dead zone of 13.4 pt")
+        wheel(view, try gesture(4), at: p)
+        XCTAssertEqual(scroll.scrollOffset.y, -1)
     }
 
     func testADragThatStartsAtTheTopEdgeIsRubberBandedFromTheFirstDelta() throws {
@@ -311,8 +318,8 @@ final class LayerScrollTests: XCTestCase {
             wheel(view, try gesture(0, phase: 128), at: p)
             wheel(view, try gesture(4, phase: 1), at: p)
             for _ in 0..<49 { wheel(view, try gesture(4), at: p) }
-            let expected = -LoomLayerScrolling.rubber(200, dimension: scroll.frame.height)
-            XCTAssertEqual(scroll.scrollOffset.y, expected, accuracy: 1, "round \(round)")
+            let expected = appKitStretch(200, clip: scroll.frame.height)
+            XCTAssertEqual(scroll.scrollOffset.y, expected, "round \(round)")
             wheel(view, try gesture(0, phase: 4), at: p)
             settle(view)
             XCTAssertEqual(scroll.scrollOffset.y, 0)
