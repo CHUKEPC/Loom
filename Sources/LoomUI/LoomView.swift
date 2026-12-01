@@ -167,7 +167,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     var layerScroll: LoomLayerScrollMotion?
     var liveScrollObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
     public var nativesFollowAncestorScale = false
-    public var hostedViewsFollowScroll = false {
+    public var hostedViewsFollowScroll = true {
         didSet {
             guard hostedViewsFollowScroll != oldValue, committed else { return }
             syncFields()
@@ -1734,8 +1734,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
                 addSubview(control.view, positioned: .below, relativeTo: raisedView)
             } else if container == nil, raisedParent == nil, !scrollRaisedViews.isEmpty, let from = control.view.superview as? LoomRaisedView, from !== raisedView {
                 if let raisedView { addSubview(control.view, positioned: .below, relativeTo: raisedView) } else { addSubview(control.view) }
-            } else if container == nil, raisedParent == nil, e.kind == .media, control.view.superview is LoomMediaScrollContainer.Document {
-                addSubview(control.view)
+            } else if container == nil, raisedParent == nil, control.view.superview is LoomMediaScrollContainer.Document {
+                if let raisedView { addSubview(control.view, positioned: .below, relativeTo: raisedView) } else { addSubview(control.view) }
             }
             let stampSize = layerlessFrame?.size ?? (e.kind == .media ? e.frame.size : .zero)
             let stamp = NativeStamp(style: e.styleStamp, theme: appliedTheme.identity, size: stampSize,

@@ -142,6 +142,7 @@ final class MediaFollowsScrollTests: XCTestCase {
             followed.renderer.followsMedia = true
         }
         for view in [layered, followed] {
+            view.hostedViewsFollowScroll = false
             view.media = { _, _ in FollowRow() }
             view.updateNow()
             XCTAssertTrue(view.mediaContainers.isEmpty)

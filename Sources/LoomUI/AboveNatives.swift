@@ -636,7 +636,7 @@ extension LoomView {
     }
 
     private func placeScrollContainer(_ c: LoomMediaScrollContainer, scroll x: Element, layer s: ScrollLayer) {
-        if s.mirror !== c.document.layer { s.mirror = c.document.layer }
+        if s.mirrorDocument !== c.document { s.mirrorDocument = c.document }
         c.place(frame: renderer.layerFrame(x, in: renderer.root) ?? .zero, content: s.content)
     }
 

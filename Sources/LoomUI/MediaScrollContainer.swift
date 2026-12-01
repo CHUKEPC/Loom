@@ -49,6 +49,13 @@ final class LoomMediaScrollContainer: NSView {
             subviews.first { $0 is LoomRaisedView || ($0 === overlay && overlay != nil) }
         }
 
+        func follow(_ content: CALayer) {
+            let followed = CGRect(origin: content.position, size: content.bounds.size)
+            guard frame != followed else { return }
+            frame = followed
+            raised?.fit(bounds)
+        }
+
         func pruneRaised(live: Bool) {
             guard let v = raised, !live, (v.content.sublayers ?? []).isEmpty else { return }
             v.removeFromSuperview()
@@ -101,8 +108,7 @@ final class LoomMediaScrollContainer: NSView {
 
     func place(frame: CGRect, content: CALayer) {
         if self.frame != frame { self.frame = frame }
-        let documentFrame = CGRect(origin: content.position, size: content.bounds.size)
-        if document.frame != documentFrame { document.frame = documentFrame }
+        document.follow(content)
         document.raised?.fit(document.bounds)
     }
 }
@@ -146,7 +152,7 @@ extension LoomView {
             addSubview(container)
             installMediaScrollOverlay(in: container)
         }
-        if s.mirror !== container.document.layer { s.mirror = container.document.layer }
+        if s.mirrorDocument !== container.document { s.mirrorDocument = container.document }
         return container
     }
 

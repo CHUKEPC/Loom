@@ -2491,6 +2491,7 @@ final class ScrollLayer: LoomLayer {
         if content.position != position { content.position = position }
         let size = CGRect(x: 0, y: 0, width: (contentSize.width * s).rounded() / s, height: (contentSize.height * s).rounded() / s)
         if content.bounds != size { content.bounds = size }
+        mirrorDocument?.follow(content)
         let h = bounds.height
         guard !horizontal, showsIndicator, contentSize.height > h + 1 else {
             dropIndicatorFlash()
@@ -2669,7 +2670,8 @@ final class ScrollLayer: LoomLayer {
         return remaining
     }
 
-    weak var mirror: CALayer?
+    weak var mirrorDocument: LoomMediaScrollContainer.Document?
+    var mirror: CALayer? { mirrorDocument?.layer }
 
     func addContentAnimation(_ a: CAAnimation, forKey key: String, counter: Bool = true) {
         content.add(a, forKey: key)
