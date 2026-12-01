@@ -1171,6 +1171,7 @@ final class LineNumberRuler: NSRulerView {
     weak var textView: LoomCodeTextView?
     var errorLine: Int? { didSet { needsDisplay = true } }
     var diagnosticLines: [Int: Bool] = [:] { didSet { needsDisplay = true } }
+    var changedLines: Set<Int> = [] { didSet { if changedLines != oldValue { needsDisplay = true } } }
     var onClickDiagnosticLine: ((Int) -> Void)?
 
     init(textView: LoomCodeTextView, scrollView: NSScrollView) {
@@ -1213,6 +1214,11 @@ final class LineNumberRuler: NSRulerView {
                 NSRect(x: 0, y: r.minY, width: ruleThickness - 1, height: r.height).fill()
                 EditorDesign.accent(dark: dark).setFill()
                 NSRect(x: 0, y: r.minY + 1, width: 2.5, height: max(4, r.height - 2)).fill()
+            }
+
+            if changedLines.contains(line) {
+                EditorDesign.accent(dark: dark).setFill()
+                NSRect(x: ruleThickness - 5, y: r.minY, width: 3, height: r.height).fill()
             }
 
             if let isError = diagIsError {

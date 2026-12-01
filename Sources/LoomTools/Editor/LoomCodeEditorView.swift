@@ -116,6 +116,57 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
         window?.makeFirstResponder(codeView)
     }
 
+    public var changedLines: Set<Int> {
+        get { ruler.changedLines }
+        set { ruler.changedLines = newValue }
+    }
+
+    public static func changedLines(from old: String, to new: String) -> Set<Int> {
+        let before = old.components(separatedBy: "\n")
+        let after = new.components(separatedBy: "\n")
+        var prefix = 0
+        while prefix < before.count, prefix < after.count, before[prefix] == after[prefix] { prefix += 1 }
+        guard prefix < before.count || prefix < after.count else { return [] }
+        var suffix = 0
+        while suffix < before.count - prefix, suffix < after.count - prefix, before[before.count - 1 - suffix] == after[after.count - 1 - suffix] { suffix += 1 }
+        let last = max(prefix + 1, after.count - suffix)
+        return Set((prefix + 1)...min(last, max(after.count, 1)))
+    }
+
+    public func insert(_ template: String, importing library: String? = nil) {
+        guard codeView.isEditable else { return }
+        var caret = codeView.selectedRange()
+        if let library, !library.isEmpty, !LoomCodeEditorView.imports(codeView.string, library) {
+            let line = "import \(library)\n"
+            let offset = LoomCodeEditorView.importOffset(codeView.string)
+            codeView.insertText(line, replacementRange: NSRange(location: offset, length: 0))
+            if offset <= caret.location { caret.location += (line as NSString).length }
+        }
+        window?.makeFirstResponder(codeView)
+        codeView.insertSnippet(template, replacementRange: caret)
+    }
+
+    static func imports(_ text: String, _ library: String) -> Bool {
+        text.components(separatedBy: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == "import \(library)" }
+    }
+
+    static func importOffset(_ text: String) -> Int {
+        let ns = text as NSString
+        var offset = 0
+        var end = 0
+        while offset < ns.length {
+            let range = ns.lineRange(for: NSRange(location: offset, length: 0))
+            let line = ns.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("import ") {
+                end = NSMaxRange(range)
+            } else if !line.isEmpty && !line.hasPrefix("//") {
+                break
+            }
+            offset = NSMaxRange(range)
+        }
+        return end
+    }
+
     public func textDidChange(_ notification: Notification) {
         guard !settingText else { return }
         highlight()

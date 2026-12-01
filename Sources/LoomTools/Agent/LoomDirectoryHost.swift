@@ -10,6 +10,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
     public let renderDirectory: URL
     public var vocabulary: LoomDocs.HostVocabulary
     public var onDemo: ((String, String, String?) -> Void)?
+    public var drafts: (read: (String) -> String?, write: (String, String) -> Bool)?
     private let overrides: URL
     private let bundled: () -> [String: URL]
     private let makeContext: () -> LoomUIContext
@@ -36,6 +37,14 @@ public final class LoomDirectoryHost: LoomAgentHost {
 
     public func changeRefusal(id: String) -> String? {
         resolver.changeRefusal(id: id, bundled: bundledDocument(of: id))
+    }
+
+    public func draft(of id: String) -> String? {
+        drafts?.read(id)
+    }
+
+    public func writeDraft(id: String, source: String) -> Bool {
+        drafts?.write(id, source) ?? false
     }
     public var prelude: String? { resolver.prelude }
     public var themes: [(name: String, theme: LoomTheme)] { makeThemes() }

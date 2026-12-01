@@ -28,6 +28,8 @@ public protocol LoomAgentHost: AnyObject {
     var overrideLibraries: LoomLibraries { get }
     var overrideTrust: LoomTrust { get }
     func changeRefusal(id: String) -> String?
+    func draft(of id: String) -> String?
+    func writeDraft(id: String, source: String) -> Bool
 }
 
 extension LoomAgentHost {
@@ -35,6 +37,8 @@ extension LoomAgentHost {
     public var overrideLibraries: LoomLibraries { libraries.refusingSensitive() }
     public var overrideTrust: LoomTrust { .user }
     public func changeRefusal(id: String) -> String? { nil }
+    public func draft(of id: String) -> String? { nil }
+    public func writeDraft(id: String, source: String) -> Bool { false }
     public func moduleContext(for id: String?, useCurrentSource: Bool) -> (resolver: LoomModuleResolver?, sourceID: String?) { (nil, nil) }
     public func writeScreen(id: String, source: String, request: String) throws { try writeScreen(id: id, source: source) }
     public func versionReport() -> [String: Any]? { nil }
@@ -71,8 +75,8 @@ public final class LoomAgentTools {
         LoomToolSpec(name: "loom_read_screen", description: "Returns a screen's current source and its state contract.", parameters: [("id", "string", "screen id, e.g. \(exampleScreen)")], required: ["id"]),
         LoomToolSpec(name: "loom_check", description: "Compiles Loom source and reports errors with line and column; with id, also checks the screen contract and returns a diff against the screen's current source. With id and edits instead of source, checks the screen with the edits applied.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id to check the contract against"), ("edits", "array", editsDescription)], required: []),
         LoomToolSpec(name: "loom_render", description: "Renders Loom source or a screen to a PNG and returns its path, the element tree, emitted events and timings. With id and edits, renders the screen with the edits applied. Actions run in order: {\"tap\": \"text or id\"}, {\"set\": {\"slot\": value}}, {\"scroll\": dy}.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source)"), ("edits", "array", editsDescription), ("state", "object", "initial state slot values"), ("width", "number", "default 400"), ("height", "number", "default 700"), ("theme", "string", "theme name, e.g. Day or Night"), ("actions", "array", "interactions to run before capturing")], required: []),
-        LoomToolSpec(name: "loom_write_screen", description: "Checks and installs a screen override; the running screen updates live. Ask the user first. Pass request, the user's wish in their words, so the change can be redone when the bundled screen changes. For a small change, loom_edit_screen sends only the edits.", parameters: [("id", "string", "screen id"), ("source", "string", "Loom source"), ("request", "string", "what the user asked for, kept with the change")], required: ["id", "source"]),
-        LoomToolSpec(name: "loom_edit_screen", description: "Changes a screen by exact text replacements on its current source (the user's change if there is one, else the original), checks the result like loom_write_screen and installs it. Every old text must occur exactly once; the edits apply in order, all or none. Returns a short diff, or compile errors with line numbers and the line's text. dry_run checks without installing. Read the screen with loom_read_screen first and copy old text from it exactly.", parameters: [("id", "string", "screen id"), ("edits", "array", editsDescription), ("request", "string", "what the user asked for, kept with the change"), ("dry_run", "boolean", "check and return the diff without installing")], required: ["id", "edits"]),
+        LoomToolSpec(name: "loom_write_screen", description: "Checks and installs a screen override; the running screen updates live. Ask the user first. Pass request, the user's wish in their words, so the change can be redone when the bundled screen changes. For a small change, loom_edit_screen sends only the edits.", parameters: [("id", "string", "screen id"), ("source", "string", "Loom source"), ("request", "string", "what the user asked for, kept with the change"), ("apply", "boolean", "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft")], required: ["id", "source"]),
+        LoomToolSpec(name: "loom_edit_screen", description: "Changes a screen by exact text replacements on its current source (the user's change if there is one, else the original), checks the result like loom_write_screen and installs it. Every old text must occur exactly once; the edits apply in order, all or none. Returns a short diff, or compile errors with line numbers and the line's text. dry_run checks without installing. Read the screen with loom_read_screen first and copy old text from it exactly.", parameters: [("id", "string", "screen id"), ("edits", "array", editsDescription), ("request", "string", "what the user asked for, kept with the change"), ("dry_run", "boolean", "check and return the diff without installing"), ("apply", "boolean", "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft")], required: ["id", "edits"]),
         LoomToolSpec(name: "loom_revert_screen", description: "Removes a screen override so the bundled screen returns.", parameters: [("id", "string", "screen id")], required: ["id"]),
         LoomToolSpec(name: "loom_version", description: "Reports the host's flavour, build, Loom revision and ABI, and every screen change with the base it was made against and its state: current, reapplied (merged onto a newer screen), pending (waiting to be redone) or failed.", parameters: [], required: []),
         LoomToolSpec(name: "loom_pending_changes", description: "Lists changes that could not follow a newer bundled screen, with the user's request, the old diff and the reason. Redo one with loom_read_screen (now the new screen) and loom_write_screen; mark it failed if it can't be redone, or retry a failed one.", parameters: [("failed", "string", "screen id whose redo failed"), ("reason", "string", "why it failed"), ("retry", "string", "screen id of a failed change to queue again")], required: []),
@@ -118,9 +122,12 @@ public final class LoomAgentTools {
             return ["screens": host.screens().map { ["id": $0.id, "origin": $0.origin] }]
         case "loom_read_screen":
             let id = try screenId(args)
-            guard let source = host.source(of: id) else { throw LoomToolError("no screen \(id)") }
+            let draft = host.draft(of: id)
+            guard let source = draft ?? host.source(of: id) else { throw LoomToolError("no screen \(id)") }
             let contract = host.bundledDocument(of: id)?.state.map { ["name": $0.name, "initial": $0.initial.json] } ?? []
-            return ["id": id, "source": source, "contract": contract]
+            var out: [String: Any] = ["id": id, "source": source, "contract": contract]
+            if draft != nil { out["draft"] = true }
+            return out
         case "loom_check":
             if args["edits"] != nil {
                 let id = try screenId(args)
@@ -134,6 +141,9 @@ public final class LoomAgentTools {
             let source = try string(args, "source")
             let report = try check(source, id: id)
             guard report["errors"] == nil, report["contract"] == nil else { return report.merging(["installed": false]) { a, _ in a } }
+            if args["apply"] as? Bool != true, host.writeDraft(id: id, source: source) {
+                return LoomAgentTools.drafted(id, report: report)
+            }
             try host.writeScreen(id: id, source: source, request: (args["request"] as? String) ?? "")
             return ["installed": true, "id": id]
         case "loom_edit_screen":
@@ -143,6 +153,9 @@ public final class LoomAgentTools {
             guard report["errors"] == nil, report["contract"] == nil, args["dry_run"] as? Bool != true else {
                 report["installed"] = false
                 return report
+            }
+            if args["apply"] as? Bool != true, host.writeDraft(id: id, source: source) {
+                return LoomAgentTools.drafted(id, report: report)
             }
             try host.writeScreen(id: id, source: source, request: (args["request"] as? String) ?? "")
             var out: [String: Any] = ["installed": true, "id": id]
@@ -281,12 +294,19 @@ public final class LoomAgentTools {
     }
 
     func patched(id: String, _ value: Any?) throws -> String {
-        guard let base = host.source(of: id) else { throw LoomToolError("no screen \(id)") }
+        guard let base = host.draft(of: id) ?? host.source(of: id) else { throw LoomToolError("no screen \(id)") }
         guard let edits = value as? [[String: Any]], !edits.isEmpty else { throw LoomToolError("edits is a list of {\"old\": text, \"new\": text}") }
         return try LoomAgentTools.apply(edits, to: base)
     }
 
     static let maxEdits = 64
+
+    static func drafted(_ id: String, report: [String: Any]) -> [String: Any] {
+        var out: [String: Any] = ["installed": false, "draft": true, "id": id,
+                                  "note": "Saved as the unapplied change in the open editor. The user applies it with Run; to apply it yourself when asked, call again with apply true."]
+        out["diff"] = report["diff"]
+        return out
+    }
 
     static func apply(_ edits: [[String: Any]], to base: String) throws -> String {
         guard edits.count <= maxEdits else { throw LoomToolError("at most \(maxEdits) edits at a time; send the whole source with loom_write_screen instead") }
