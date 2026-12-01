@@ -7,11 +7,11 @@ public enum LoomEditorConsentState: Equatable {
 }
 
 public struct LoomEditorConsent {
-    public var check: (LoomEditorView, Document, String) -> LoomEditorConsentState
-    public var review: (LoomEditorView, Document, String, @escaping () -> Void) -> Void
+    public var check: (LoomConsentSubject, Document, String) -> LoomEditorConsentState
+    public var review: (LoomConsentSubject, Document, String, @escaping () -> Void) -> Void
 
-    public init(check: @escaping (LoomEditorView, Document, String) -> LoomEditorConsentState,
-                review: @escaping (LoomEditorView, Document, String, @escaping () -> Void) -> Void) {
+    public init(check: @escaping (LoomConsentSubject, Document, String) -> LoomEditorConsentState,
+                review: @escaping (LoomConsentSubject, Document, String, @escaping () -> Void) -> Void) {
         self.check = check
         self.review = review
     }
@@ -24,9 +24,11 @@ extension LoomEditorView {
         for editor in liveEditors.allObjects {
             editor.recheckConsent()
         }
+        recheckPreviewPanes()
     }
 
     public var configuration: LoomEditorConfiguration { config }
+
 
     func consentState(_ document: Document, source: String) -> LoomEditorConsentState {
         LoomEditorView.consent?.check(self, document, source) ?? .allowed
