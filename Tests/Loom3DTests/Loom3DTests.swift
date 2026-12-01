@@ -66,10 +66,19 @@ final class Loom3DTests: XCTestCase {
     }
 
     func testAmbientOcclusionDarkensInnerCorners() {
-        let m = VoxelMesher.mesh(model(3, 2, 3) { x, y, z in y == 0 || (x == 1 && z == 1) ? 1 : 0 })
+        let terrain = model(3, 2, 3) { x, y, z in y == 0 || (x == 1 && z == 1) ? 1 : 0 }
+        let m = VoxelMesher.mesh(terrain)
         let alphas = Set(m.vertices.map { $0.color >> 24 })
         XCTAssertGreaterThan(alphas.count, 1)
         XCTAssertTrue(alphas.contains(255))
+        let top = Vertex3D(.zero, F3(0, 1, 0), 0).normal
+        let outerCorner = m.vertices.filter { $0.normal == top && $0.position == F3(-1.5, 1, -1.5) }
+        let innerCorner = m.vertices.filter { $0.normal == top && $0.position == F3(-0.5, 1, -0.5) }
+        XCTAssertEqual(Set(outerCorner.map { $0.color >> 24 }), [255])
+        XCTAssertEqual(Set(innerCorner.map { $0.color >> 24 }), [221])
+
+        let unshaded = VoxelMesher.mesh(terrain, ambientOcclusion: false)
+        XCTAssertEqual(Set(unshaded.vertices.map { $0.color >> 24 }), [255])
         let flat = VoxelMesher.mesh(model(3, 1, 3) { _, _, _ in 1 })
         XCTAssertEqual(Set(flat.vertices.map { $0.color >> 24 }), [255])
     }

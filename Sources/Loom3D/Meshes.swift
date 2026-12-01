@@ -237,20 +237,24 @@ public enum VoxelMesher {
                             var q = p
                             q[axis] += dir
                             guard c != 0, !solid(q) else { mask[i + j * du] = 0; continue }
-                            var ao: Int32 = 0
-                            if ambientOcclusion {
-                                for corner in 0..<4 {
-                                    let su = corner == 1 || corner == 2 ? 1 : -1
-                                    let sv = corner >= 2 ? 1 : -1
-                                    var a = q; a[u] += su
-                                    var b = q; b[v] += sv
-                                    var d = q; d[u] += su; d[v] += sv
-                                    let s1 = solid(a), s2 = solid(b), s3 = solid(d)
-                                    let level = s1 && s2 ? 0 : 3 - ((s1 ? 1 : 0) + (s2 ? 1 : 0) + (s3 ? 1 : 0))
-                                    ao |= Int32(level) << (corner * 2)
+                            var ao: Int32 = 0xFF
+                            if ambientOcclusion && q[axis] >= 0 && q[axis] < dims[axis] {
+                                func sample(_ offsetU: Int, _ offsetV: Int) -> Bool {
+                                    var neighbor = q
+                                    neighbor[u] += offsetU
+                                    neighbor[v] += offsetV
+                                    return solid(neighbor)
                                 }
-                            } else {
-                                ao = 0xFF
+                                func level(_ sideU: Bool, _ sideV: Bool, _ offsetU: Int, _ offsetV: Int) -> Int32 {
+                                    if sideU && sideV { return 0 }
+                                    return 3 - (sideU ? 1 : 0) - (sideV ? 1 : 0) - (sample(offsetU, offsetV) ? 1 : 0)
+                                }
+                                let lowU = sample(-1, 0), highU = sample(1, 0)
+                                let lowV = sample(0, -1), highV = sample(0, 1)
+                                ao = level(lowU, lowV, -1, -1)
+                                    | level(highU, lowV, 1, -1) << 2
+                                    | level(highU, highV, 1, 1) << 4
+                                    | level(lowU, highV, -1, 1) << 6
                             }
                             mask[i + j * du] = Int32(c) | ao << 8
                         }
@@ -270,7 +274,8 @@ public enum VoxelMesher {
                             }
                             for y in j..<(j + h) { for x in i..<(i + w) { mask[x + y * du] = 0 } }
                             let color = m.palette[Int(key & 0xFF)]
-                            let aos = (0..<4).map { Int((key >> (8 + $0 * 2)) & 3) }
+                            let ao0 = Int(key >> 8 & 3), ao1 = Int(key >> 10 & 3)
+                            let ao2 = Int(key >> 12 & 3), ao3 = Int(key >> 14 & 3)
                             func col(_ level: Int) -> UInt32 {
                                 let a = UInt32(aoLevels[level] * 255)
                                 return (color & 0x00FF_FFFF) | a << 24
@@ -284,11 +289,11 @@ public enum VoxelMesher {
                             var n = F3(0, 0, 0); n[axis] = Float(dir)
                             let s = m.scale
                             let p0 = (origin + base) * s, p1 = (origin + base + eu) * s, p2 = (origin + base + eu + ev) * s, p3 = (origin + base + ev) * s
-                            let flip = aos[0] + aos[2] < aos[1] + aos[3]
+                            let flip = ao0 + ao2 < ao1 + ao3
                             if dir > 0 {
-                                out.quad(p0, p1, p2, p3, n, (col(aos[0]), col(aos[1]), col(aos[2]), col(aos[3])), flip: flip)
+                                out.quad(p0, p1, p2, p3, n, (col(ao0), col(ao1), col(ao2), col(ao3)), flip: flip)
                             } else {
-                                out.quad(p0, p3, p2, p1, n, (col(aos[0]), col(aos[3]), col(aos[2]), col(aos[1])), flip: flip)
+                                out.quad(p0, p3, p2, p1, n, (col(ao0), col(ao3), col(ao2), col(ao1)), flip: flip)
                             }
                             i += w
                         }
