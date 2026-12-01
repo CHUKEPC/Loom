@@ -759,6 +759,10 @@ public final class LayoutEngine {
                     sizes[i] = size(children[i], proposal(main: sizes[i].width))
                     used += sizes[i].width
                 }
+            } else if shrinkCount == 1 {
+                let i = shrinkable(0)
+                sizes[i] = size(children[i], proposal(main: min(sizes[i].width, left.rounded(.down))))
+                used += sizes[i].width
             } else {
                 var remaining = left
                 let order = (0..<shrinkCount).sorted {

@@ -168,6 +168,27 @@ final class LayoutOptimizationTests: XCTestCase {
         XCTAssertGreaterThan(layouts, 100)
     }
 
+    func testSingleShrinkableChildUsesTheRoundedAvailableWidth() throws {
+        let document = try LoomCompiler.compile("""
+        HStack(spacing: 2.5) {
+            Circle().frame(width: 20, height: 20)
+            Text("long label").priority(2)
+            Rect().frame(width: 10, height: 20)
+        }.fillWidth()
+        """)
+        let runtime = LoomRuntime(document: document)
+        let engine = LayoutEngine(measurer: Measurer())
+        var text: Element?
+        runtime.root.forEachDescendant { if $0.kind == .text { text = $0 } }
+        let label = try XCTUnwrap(text)
+
+        engine.layout(runtime.root, in: CGSize(width: 71.25, height: .infinity))
+        XCTAssertEqual(label.frame.width, 36)
+
+        engine.layout(runtime.root, in: CGSize(width: 140, height: CGFloat.infinity))
+        XCTAssertEqual(label.frame.width, 72.5)
+    }
+
     func testFitAlternativesKeepTheirFramesWhenHidden() throws {
         let document = try LoomCompiler.compile("""
         state wide = false
