@@ -242,6 +242,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         self.backgroundCompilation = backgroundCompilation
         self.layoutStore = config.layoutStore
         self.config = config
+        self.config.completion.enableDocumentSymbolCaching()
         if config.context.libraries.libraries["finder"] == nil, config.source.contains("\nimport finder\n") {
             self.config.context.libraries = LoomGallery.messageFinderLibraries(config.context.libraries)
         }
