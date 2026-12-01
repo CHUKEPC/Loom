@@ -140,8 +140,9 @@ final class WaveformLayer: LoomLayer {
             let x = CGFloat(i) * step
             let h = min(m.maxHeight, max(m.minHeight, d.peaks[i] * m.maxHeight))
             let radius = min(m.radius, m.bar / 2, h / 2)
-            let bar = CGPath(roundedRect: CGRect(x: x, y: (height - h) / 2, width: m.bar, height: h), cornerWidth: radius, cornerHeight: radius, transform: nil)
-            (d.trim.contains(x + m.bar / 2) ? inside : outside).addPath(bar)
+            let rect = CGRect(x: x, y: (height - h) / 2, width: m.bar, height: h)
+            let path = d.trim.contains(x + m.bar / 2) ? inside : outside
+            path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
         }
         return (outside, inside)
     }
