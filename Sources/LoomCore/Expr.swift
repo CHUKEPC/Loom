@@ -1224,10 +1224,17 @@ public enum VM {
             guard n.count >= 3 else { return .null }
             return .string(ColorRef.rgba(ColorRef.hsl(n[0], n[1], n[2], n.count > 3 ? n[3] : 1)).string)
         case .substring:
-            let chars = Array(a0.text)
-            let from = Swift.max(0, Swift.min(chars.count, a1.asInt ?? 0))
-            let to = args.count > 2 ? Swift.max(from, Swift.min(chars.count, args[2].asInt ?? chars.count)) : chars.count
-            return .string(String(chars[from..<to]))
+            let text = a0.text
+            let from = Swift.max(0, a1.asInt ?? 0)
+            guard let start = text.index(text.startIndex, offsetBy: from, limitedBy: text.endIndex) else {
+                return .string("")
+            }
+            guard args.count > 2, let to = args[2].asInt else {
+                return .string(String(text[start...]))
+            }
+            let length = Swift.max(from, to) - from
+            let end = text.index(start, offsetBy: length, limitedBy: text.endIndex) ?? text.endIndex
+            return .string(String(text[start..<end]))
         case .padStart, .padEnd:
             let s = a0.text
             let pad = args.count > 2 ? args[2].text : " "
