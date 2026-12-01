@@ -266,7 +266,7 @@ The Loom Demo page Loom3D → Flight puts these together. Tests: `Tests/Loom3DTe
 
 - Game logic in `.loom` is interpreted, so per-entity math costs two to three orders of magnitude more than the same Swift; keep it to what the frame needs (a few hundred entities at 120 Hz). Small vector functions are inlined and their list literals folded away, element and field writes (`ents[i].x = …`, `append`, `remove`) edit the list in place in O(1), and `app` documents get 4M expression steps per evaluation.
 - Hot paths don't allocate: the clock, camera rig, sprite animator and platformer step are value types updated in place; `castBox` uses the world's query scratch; `LoomGridPathfinder` reuses its buffers; sprite and tile rendering only touch layers whose frame or chunk changed.
-- Tile colliders and bitmaps are built per 16 × 16 chunk, so `p2d.setTile` rebuilds one chunk. The navmesh rebuilds only when a `.navmesh()` node moves.
+- Tile colliders and bitmaps are built per 16 × 16 chunk, so `p2d.setTile` rebuilds one chunk. Chunks on the same tilemap reuse the tileset collision lookup. The navmesh rebuilds only when a `.navmesh()` node moves.
 - A world with nothing awake, no platformer, no `fixedTick` handler, no playing sprite and a settled camera costs nothing per frame.
 - Engine solver costs are measured with `loom2dbench` and `loom3dphysbench` ([Loom2D](loom2d.md#benchmarks-and-profiling), [Loom3D physics](loom3d-physics.md#bench-and-tests)).
 
