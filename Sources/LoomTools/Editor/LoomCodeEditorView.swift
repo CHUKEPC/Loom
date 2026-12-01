@@ -184,6 +184,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
         codeView.updateBracketMatch()
     }
 
+    @available(macOS 10.14, *)
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         codeView.applyEditorAppearance()
