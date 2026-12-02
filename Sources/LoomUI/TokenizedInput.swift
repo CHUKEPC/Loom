@@ -117,7 +117,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
 
     public init(frame: NSRect, style: Style) {
         self.style = style
-        if #available(macOS 12.0, *) {
+        if #available(macOS 13.0, *) {
             input = LoomSearchInput(usingTextLayoutManager: false)
         } else {
             input = LoomSearchInput(frame: .zero)

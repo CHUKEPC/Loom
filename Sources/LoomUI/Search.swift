@@ -342,7 +342,7 @@ public final class LoomSearchView: NSView, NSTextViewDelegate {
         let scroll = NSClipView(frame: frame)
         scroll.drawsBackground = false
         let input: LoomSearchInput
-        if #available(macOS 12.0, *) {
+        if #available(macOS 13.0, *) {
             input = LoomSearchInput(usingTextLayoutManager: false)
             input.frame = NSRect(origin: .zero, size: scroll.frame.size)
         } else {

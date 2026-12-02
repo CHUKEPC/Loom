@@ -256,7 +256,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         self.config.completion.moduleResolver = config.moduleResolver
         self.config.completion.sourceID = config.sourceID
         self.context = self.config.context
-        if #available(macOS 12.0, *) {
+        if #available(macOS 13.0, *) {
             codeView = LoomCodeTextView(usingTextLayoutManager: false)
         } else {
             codeView = LoomCodeTextView(frame: .zero)
