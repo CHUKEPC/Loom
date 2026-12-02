@@ -18,11 +18,14 @@ extension LoomRuntime {
     }
 
     public func redactor() -> LoomRedactor {
+        var names: Set<String> = []
         var secrets: [String] = []
-        for s in secretSlots {
-            if case let .string(v)? = value(of: document.state[s].name), !v.isEmpty { secrets.append(v) }
+        for slot in secretSlots {
+            let name = document.state[slot].name
+            names.insert(name)
+            if case let .string(value)? = value(of: name), !value.isEmpty { secrets.append(value) }
         }
-        return LoomRedactor(slots: secretSlotNames, secrets: secrets)
+        return LoomRedactor(slots: names, secrets: secrets)
     }
 }
 
