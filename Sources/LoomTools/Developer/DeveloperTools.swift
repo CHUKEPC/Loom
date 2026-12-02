@@ -169,9 +169,14 @@ public final class LoomDeveloperTools {
     }
 
     func shotSummary(_ screen: URL, scenario name: String? = nil, dark: Bool = false, to output: URL) throws -> ShotSummary {
-        var scenario = try LoomScenarioFile.load(beside: screen).resolve(name)
-        if dark { scenario.theme = "dark" }
+        let scenario = try LoomScenarioFile.load(beside: screen).resolve(name)
         let document = try compile(screen)
+        return try shotSummary(document, scenario: scenario, name: name ?? "default", dark: dark, to: output)
+    }
+
+    func shotSummary(_ document: Document, scenario: LoomScenario, name: String, dark: Bool, to output: URL) throws -> ShotSummary {
+        var scenario = scenario
+        if dark { scenario.theme = "dark" }
         return try LoomView.withSoftwareSnapshot {
             let session = try makeSession(document, scenario: scenario)
             try session.playScenario()
@@ -182,7 +187,7 @@ public final class LoomDeveloperTools {
                 png: output.path,
                 width: Int(view.bounds.width * 2),
                 height: Int(view.bounds.height * 2),
-                scenario: name ?? "default",
+                scenario: name,
                 theme: scenario.theme ?? "light",
                 layers: view.metrics.liveLayers
             )
