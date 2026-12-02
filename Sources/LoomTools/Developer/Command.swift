@@ -337,6 +337,7 @@ public struct LoomDeveloperCommand {
         var nodes = 0
         var checked = 0
         var skipped = 0
+        var previousScreen: (url: URL, document: Document)?
         for file in files {
             do {
                 if file.lastPathComponent.hasSuffix(".test.loom") {
@@ -346,7 +347,11 @@ public struct LoomDeveloperCommand {
                     let screen = file.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom")
                     let doc: Document
                     do {
-                        doc = try tools.compile(screen)
+                        if let previousScreen, previousScreen.url == screen.standardizedFileURL {
+                            doc = previousScreen.document
+                        } else {
+                            doc = try tools.compile(screen)
+                        }
                     } catch let error as CompileError {
                         if files.contains(where: { $0.standardizedFileURL.path == screen.standardizedFileURL.path }) {
                             skipped += 1
@@ -365,14 +370,18 @@ public struct LoomDeveloperCommand {
                         }
                     }
                 } else {
+                    previousScreen = nil
                     let doc = try tools.compile(file) { warning in
                         issues.append(CheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
                     }
+                    previousScreen = (file.standardizedFileURL, doc)
                     nodes += doc.nodes.count
-                    let source = try String(contentsOf: file, encoding: .utf8)
-                    let index = try LoomSourceIndex.scan(source)
-                    for reference in index.strings where !tools.strings.isEmpty && tools.strings[reference.key] == nil {
-                        issues.append(CheckIssue(file: file.path, line: reference.line, severity: "error", message: "unknown localization key \(reference.key)"))
+                    if !tools.strings.isEmpty {
+                        let source = try String(contentsOf: file, encoding: .utf8)
+                        let index = try LoomSourceIndex.scan(source)
+                        for reference in index.strings where tools.strings[reference.key] == nil {
+                            issues.append(CheckIssue(file: file.path, line: reference.line, severity: "error", message: "unknown localization key \(reference.key)"))
+                        }
                     }
                 }
                 checked += 1
