@@ -185,7 +185,17 @@ struct LoomJSONReader {
         let start = cursor
         let negative = take(45)
         let significandStart = cursor
-        let whole = take(48) ? 1 : digits()
+        var whole = 0
+        var magnitude: UInt64 = 0
+        if take(48) {
+            whole = 1
+        } else {
+            while let byte, (48...57).contains(byte) {
+                if whole < 19 { magnitude = magnitude * 10 + UInt64(byte - 48) }
+                whole += 1
+                next()
+            }
+        }
         guard whole > 0 else { throw Failure.invalid }
         var fraction = 0
         if take(46) {
@@ -194,7 +204,8 @@ struct LoomJSONReader {
         }
         let significandEnd = cursor
         var exponent = 0
-        if take(101) || take(69) {
+        let hasExponent = take(101) || take(69)
+        if hasExponent {
             let negExponent = take(45)
             if !negExponent { _ = take(43) }
             let exponentStart = cursor
@@ -202,8 +213,11 @@ struct LoomJSONReader {
             exponent = Int(String(decoding: bytes[exponentStart..<cursor], as: UTF8.self)) ?? 100_000
             exponent = min(exponent, 100_000) * (negExponent ? -1 : 1)
         }
+        if fraction == 0, !hasExponent, whole <= 19 {
+            if negative, magnitude == UInt64(Int.max) + 1 { return .int(Int.min) }
+            if let integer = Int(exactly: magnitude) { return .int(negative ? -integer : integer) }
+        }
         let token = String(decoding: bytes[start..<cursor], as: UTF8.self)
-        if let integer = Int(token) { return .int(integer) }
         guard let scalar = Double(token), scalar.isFinite else { throw Failure.invalid }
         if scalar == 0 { return .int(0) }
         if scalar.rounded(.towardZero) == scalar,

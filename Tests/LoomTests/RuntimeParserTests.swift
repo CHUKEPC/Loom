@@ -27,6 +27,23 @@ final class RuntimeParserTests: XCTestCase {
         XCTAssertEqual(LoomJSON.parse(#"{"a":1,"a":2,}"#), .record(["a": .int(1)]))
     }
 
+    func testJSONIntegerTokensAtTheNativeRangeAndInDecimalForms() {
+        let integers = ["0", "-0", "-9", "42", "1234567890123456789", "-9223372036854775808", "9223372036854775807"]
+        for token in integers {
+            XCTAssertEqual(LoomJSON.parse(token), Int(token).map(Value.int), token)
+        }
+        let doubles = ["-9223372036854775809", "9223372036854775808", "18446744073709551615", "18446744073709551616", "1.25", "10e-3"]
+        for token in doubles {
+            XCTAssertEqual(LoomJSON.parse(token), Double(token).map(Value.double), token)
+        }
+        XCTAssertEqual(LoomJSON.parse("18446744073709551610e-1"), .int(1_844_674_407_370_955_161))
+        XCTAssertEqual(LoomJSON.parse("-0.0e-5"), .int(0))
+        XCTAssertEqual(LoomJSON.parse("000"), nil)
+        XCTAssertEqual(LoomJSON.parse("-01"), nil)
+        XCTAssertEqual(LoomJSON.parse("9223372036854775807e"), nil)
+        XCTAssertEqual(LoomJSON.parse("9223372036854775807."), nil)
+    }
+
     func testJSONRejectsIncompleteBytesAndKeepsRuntimeBudget() {
         let valid = Data(#"["\uFEFF","å",true,null,-1.25e4,{"a":"\n"}]"#.utf8)
         for size in 0..<valid.count {
