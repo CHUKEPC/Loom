@@ -89,6 +89,45 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertNil(layer.hoveredIndex)
     }
 
+    func testBarHoverReusesPathsAndUpdatesHighlightsAcrossViewportChanges() throws {
+        let sample = sampleData(count: 48)
+        let data = ChartData.parse(x: sample.x, series: sample.series)
+        for type in [ChartType.bars, .stackedBars] {
+            let geometry = ChartPlotGeometry()
+            let size = CGSize(width: 23, height: 100)
+            func input(_ index: Int?, range: ClosedRange<Double> = 0...1, weights: [Double] = [1, 0, 0.5], replacement: ChartData? = nil) -> ChartPlotInput {
+                ChartPlotInput(data: replacement ?? data, type: type, size: size, scale: 1, range: range, left: 0...350, right: nil,
+                               weights: weights, hoveredIndex: index)
+            }
+            let original = geometry.makePaths(input(nil))
+            let buckets = ChartMath.decimateBars(x: data.x, series: data.series, weights: [1, 0, 0.5], window: data.x.indices,
+                                                 maxBuckets: Int(size.width), stepInterval: data.stepInterval)
+            let sampleIndex = try XCTUnwrap(buckets.first?.index)
+            let hovered = geometry.makePaths(input(sampleIndex))
+            let builtFromScratch = ChartPlotGeometry().makePaths(input(sampleIndex))
+            XCTAssertEqual(hovered.map(\.seriesIndex), [0, 2])
+            XCTAssertTrue(zip(original, hovered).allSatisfy { $0.path === $1.path })
+            XCTAssertTrue(hovered.allSatisfy { $0.highlight != nil })
+            XCTAssertEqual(hovered.map(\.highlight), builtFromScratch.map(\.highlight))
+
+            let missingIndex = try XCTUnwrap(data.x.indices.first { index in !buckets.contains { $0.index == index } })
+            let missing = geometry.makePaths(input(missingIndex))
+            XCTAssertTrue(missing.allSatisfy { $0.highlight == nil })
+            XCTAssertTrue(zip(original, missing).allSatisfy { $0.path === $1.path })
+
+            let zoomed = geometry.makePaths(input(nil, range: 0.25...0.75))
+            XCTAssertFalse(try XCTUnwrap(zoomed.first?.path) === XCTUnwrap(original.first?.path))
+            let toggled = geometry.makePaths(input(nil, range: 0.25...0.75, weights: [0, 1, 0.5]))
+            XCTAssertEqual(toggled.map(\.seriesIndex), [1, 2])
+
+            let changed = ChartData(x: data.x, series: data.series.map { series in
+                ChartSeries(id: series.id, name: series.name, color: series.color, darkColor: series.darkColor, values: series.values.map { $0 * 0.5 })
+            })
+            let replaced = geometry.makePaths(input(nil, range: 0.25...0.75, weights: [0, 1, 0.5], replacement: changed))
+            XCTAssertNotEqual(replaced.first?.path.boundingBoxOfPath, toggled.first?.path.boundingBoxOfPath)
+        }
+    }
+
     func testPreviewDragUpdatesRangeWithZeroMiniPlotRedrawsAndZeroLayout() throws {
         let sample = sampleData()
         let source = """

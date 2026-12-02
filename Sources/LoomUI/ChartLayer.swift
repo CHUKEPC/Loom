@@ -92,7 +92,7 @@ final class ChartLayer: LoomLayer {
     private var skeletonLayer: ChartSkeletonLayer?
     private var errorLayer: CALayer?
 
-    private let plotGeometry = ChartPlotGeometry()
+    private var plotGeometry = ChartPlotGeometry()
     private var pendingPlot: PlotRequest?
     private var renderingPlotEpoch: UInt64?
     private var plotEpoch: UInt64 = 0
@@ -243,6 +243,7 @@ final class ChartLayer: LoomLayer {
         currentPiePop = []
         hasRenderedOnce = false
         invalidatePlot()
+        plotGeometry = ChartPlotGeometry()
         lastPlotKey = nil
         invalidateAxes()
         lastTooltipKey = nil
@@ -309,6 +310,7 @@ final class ChartLayer: LoomLayer {
             invalidateAxes()
             lastPlotKey = nil
             invalidatePlot()
+            plotGeometry = ChartPlotGeometry()
             if nextData.series.map(\.id) != prevData.series.map(\.id) {
                 interactiveVisibleOverride = nil
             }
