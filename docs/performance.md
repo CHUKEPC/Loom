@@ -25,6 +25,8 @@ When at least eight property lists repeat in a document of 256 nodes or more, th
 
 JSON decoding converts plain integers from their scanned digits. Decimal and exponent tokens use the existing exact-integer and floating-point conversion, including numbers outside the native integer range.
 
+Type checking a fully populated record literal validates each supplied field once. For a partial literal it finds the first absent required field in lexical order.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.

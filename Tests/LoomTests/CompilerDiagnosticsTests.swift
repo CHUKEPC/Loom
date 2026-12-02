@@ -78,6 +78,22 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "count"), .int(8))
     }
 
+    func testTypedRecordPresenceKeepsDeterministicDiagnostics() throws {
+        let declaration = "type Reading { zeta: int, b: int?, alpha: int, kept: int }\n"
+        func source(_ fields: String) -> String {
+            declaration + "state reading: Reading = [\(fields)]\nText(\"sample\")"
+        }
+        XCTAssertNoThrow(try LoomCompiler.compile(source(#""kept": 1, "alpha": 2, "zeta": 3, "b": 4"#)))
+        XCTAssertNoThrow(try LoomCompiler.compile(source(#""kept": 1, "alpha": 2, "zeta": 3"#)))
+        let missing = try XCTUnwrap(compileError(source(#""kept": 1"#)))
+        XCTAssertEqual(missing.message, "missing field alpha on Reading")
+        XCTAssertEqual(missing.line, 2)
+        XCTAssertEqual(compileError(source(#""kept": 1, "alpha": 2"#))?.message, "missing field zeta on Reading")
+        XCTAssertEqual(compileError(source(#""kept": 1, "typo": 4"#))?.message, "unknown field typo on Reading")
+        XCTAssertEqual(compileError(source(#""kept": 1, "kept": 4"#))?.message, "duplicate field kept on Reading")
+        XCTAssertEqual(compileError(source(#""kept": "four""#))?.message, "expected int, got string")
+    }
+
     func testStateInitialiserOverTheFoldBudgetIsAnError() {
         let error = compileError("""
         state small = map(range(3), i => ["id": i])

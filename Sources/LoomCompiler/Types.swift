@@ -207,9 +207,12 @@ extension Codegen {
                     guard let type = fields[name] else { throw error("unknown field \(name) on \(expected)", loc) }
                     try requireType(expr, type, scope: scope, loc: loc, depth: depth + 1)
                 }
-                for (name, fieldType) in fields.sorted(by: { $0.key < $1.key }) where !found.contains(name) {
-                    if case .optional = fieldType { continue }
-                    throw error("missing field \(name) on \(expected)", loc)
+                if found.count != fields.count {
+                    let missing = fields.lazy.filter { name, fieldType in
+                        if case .optional = fieldType { return false }
+                        return !found.contains(name)
+                    }.map(\.key).min()
+                    if let missing { throw error("missing field \(missing) on \(expected)", loc) }
                 }
                 return
             case let (.record(fields), .call("mergeRecord", arguments, _)):
