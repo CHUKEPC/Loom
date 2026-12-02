@@ -116,6 +116,11 @@ enum LoomWallpaperGradient {
     private static var stills: [Key: CGImage] = [:]
     private static var morphs: [Key: [CGImage]] = [:]
 
+    static func purgeImages() {
+        stills.removeAll()
+        morphs.removeAll()
+    }
+
     static func still(size: CGSize, colors: [[Float]], phase: Int) -> CGImage? {
         let key = Key(width: Int(size.width), height: Int(size.height), colors: colors, from: phase, to: phase, duration: 0)
         if let hit = stills[key] { return hit }

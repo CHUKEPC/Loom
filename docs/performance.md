@@ -85,6 +85,8 @@ Caches that hold memory while values keep changing are bounded and are emptied b
 | Vector rasters | 512, 32 MB |
 | Drawn boxes, flattened drawings, progress paints, toggle knobs | 256 / 2 MB, 256 / 2 MB, 256 / 4 MB, 32 / 1 MB |
 
+Purging also drops the shared spinner frame sets and wallpaper stills and transitions. Layers that are already displaying an image keep it until their contents change.
+
 A `Text` that shows a new string on every update fills the text caches up to their limits and stays there; it does not grow without bound. An animated `counter()` holds its leaving digits until their fade ends.
 
 ## Rules and pitfalls

@@ -2384,6 +2384,10 @@ final class SpinnerLayer: LoomLayer {
         add(a, forKey: "spin")
     }
 
+    static func purgeFrames() {
+        frameCache.removeAll()
+    }
+
     static func frames(_ k: SpinnerKey, color: CGColor) -> [CGImage]? {
         if let cached = frameCache[k] { return cached }
         var result: [CGImage] = []
