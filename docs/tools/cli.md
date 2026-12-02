@@ -39,6 +39,8 @@ Lower-level commands:
 | `loomc tools` / `loomc tool <name> ['<json>']` | Lists the `loom_*` agent tools as JSON schemas, or runs one and prints its JSON result ([agents.md](../../Sources/LoomCompiler/Docs/agents.md)). `--repo <path>`, `--overrides <dir>` and `--out <dir>` set the repository, the overrides folder and where renders go. |
 | `loomc fuzz [--seconds N] [--seed S] [--targets …] [--out dir]` | Fuzzes the decoder, compiler, VM, runtime and payload parsers in child processes and saves the input of every crash or hang. `loomc fuzz-run <target> <seed> <iteration> 1` replays one case. |
 
+Each `loomc tool` invocation discovers bundled screen IDs and paths once, on its first screen lookup. It reads source, bytecode, and override files when needed.
+
 A screen argument can be a filename, or with `--repo <path>` the id of a screen in that repository (`packages/<package>/Sources/<target>/Loom/<id>.loom`, such as `settings.main`). Each developer command accepts `--json` and exits nonzero on failure. JSON output is one object with an `ok` field. A compiler warning is reported without failing the command. `check`, `test`, `shot`, `tree`, `profile` and `run` also take:
 
 | Flag | Meaning |

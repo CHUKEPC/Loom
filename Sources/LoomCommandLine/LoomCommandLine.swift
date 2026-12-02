@@ -62,6 +62,7 @@ public struct LoomCommandLine {
 
     private func makeHost() -> LoomDirectoryHost {
         let root = repositoryRoot()
+        lazy var bundledScreens = root.map { LoomDirectoryHost.repositoryScreens(root: $0) } ?? [:]
         let overrides = option("--overrides").map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(host.overridesFolderName)
         let out = option("--out").map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory.appendingPathComponent("loom-renders")
         let themeDirs = [overrides.appendingPathComponent("theme")] + (root.flatMap { root in host.profile.tooling.themeDirectory.map { [root.appendingPathComponent($0)] } } ?? [])
@@ -72,7 +73,7 @@ public struct LoomCommandLine {
         let strings = root.flatMap { root in stringsPath.map { LoomDirectoryHost.loadStrings(root.appendingPathComponent($0)) } } ?? [:]
         let first = themes[0].theme
         let directoryHost = LoomDirectoryHost(
-            bundled: { root.map { LoomDirectoryHost.repositoryScreens(root: $0) } ?? [:] },
+            bundled: { bundledScreens },
             overrides: overrides,
             renderDirectory: out,
             prelude: host.profile.prelude,
