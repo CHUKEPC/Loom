@@ -176,6 +176,29 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "count"), .int(11))
     }
 
+    func testSplitPreservesEmptyFieldsAndLiteralUnicode() throws {
+        let document = try compile("""
+        state result = []
+        on separate(input, separator) { result = split(input, separator) }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let cases: [(String, String, [String])] = [
+            (",項目,,👩🏽‍💻,", ",", ["", "項目", "", "👩🏽‍💻", ""]),
+            ("", ",", [""]),
+            ("no delimiter 🌏", ",", ["no delimiter 🌏"]),
+            ("a\r\nb\n", "\n", ["a\r", "b", ""]),
+            ("1️⃣", "1", ["", "\u{fe0f}\u{20e3}"]),
+            ("a::::b::", "::", ["a", "", "b", ""]),
+            ("画面・・設定", "・", ["画面", "", "設定"])
+        ]
+        for (input, separator, expected) in cases {
+            XCTAssertTrue(runtime.handle("separate", [.string(input), .string(separator)]))
+            let parts = try XCTUnwrap(runtime.value(of: "result")?.asList)
+            XCTAssertEqual(parts.map { Array($0.text.utf8) }, expected.map { Array($0.utf8) })
+        }
+    }
+
     func testModulesHaveLexicalVisibilityAndLinkOnlyOnce() throws {
         let modules = [
             "./shared.loom": """
