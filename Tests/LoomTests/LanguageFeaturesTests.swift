@@ -185,6 +185,30 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testSumPreservesIntegerOverflowAndMixedValues() throws {
+        let document = try compile("""
+        state total = 0
+        on addValues(values) { total = sum(values) }
+        on addFields(values) { total = sum(values, "count") }
+        Text(total)
+        """)
+        let runtime = LoomRuntime(document: document)
+        let cases: [([Value], Value)] = [
+            ([], .int(0)),
+            ([.int(3), .int(-1), .int(4)], .int(6)),
+            ([.int(3), .double(0.5), .int(4)], .double(7.5)),
+            ([.int(2), .string(" items"), .int(3)], .string("2 items3")),
+            ([.int(Int.max), .int(1), .int(-Int.max)], .double(0)),
+        ]
+        for (values, expected) in cases {
+            XCTAssertTrue(runtime.handle("addValues", [.list(values)]))
+            XCTAssertEqual(runtime.value(of: "total"), expected)
+        }
+        let rows: Value = .list([.record(["count": .int(3)]), .record(["count": .int(4)])])
+        XCTAssertTrue(runtime.handle("addFields", [rows]))
+        XCTAssertEqual(runtime.value(of: "total"), .int(7))
+    }
+
     func testSlotArityMissingFallbackAndUnknownSlots() throws {
         let declaration = "component Panel { VStack { slot detail(42) } }\n"
         for (source, diagnostic) in [

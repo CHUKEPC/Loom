@@ -1176,11 +1176,27 @@ public enum VM {
         case .first: return a0.asList?.first ?? .null
         case .last: return a0.asList?.last ?? .null
         case .sum:
-            guard let l = a0.asList else { return .int(0) }
-            let field = args.count > 1 ? LoomFieldSite.make(a1.text) : nil
-            var acc: Value = .int(0)
-            for v in l { acc = binary(.add, acc, field.map { VM.field(v, $0) } ?? v) }
-            return acc
+            guard let list = a0.asList else { return .int(0) }
+            if args.count > 1 {
+                let site = LoomFieldSite.make(a1.text)
+                var result: Value = .int(0)
+                for value in list { result = binary(.add, result, field(value, site)) }
+                return result
+            }
+            var total = 0
+            for index in list.indices {
+                if case let .int(integer) = list[index] {
+                    let (next, overflow) = total.addingReportingOverflow(integer)
+                    if !overflow {
+                        total = next
+                        continue
+                    }
+                }
+                var result: Value = .int(total)
+                for value in list[index...] { result = binary(.add, result, value) }
+                return result
+            }
+            return .int(total)
         case .sort:
             guard let l = a0.asList else { return .null }
             let field = args.count > 1 ? LoomFieldSite.make(a1.text) : nil
