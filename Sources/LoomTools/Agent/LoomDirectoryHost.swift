@@ -180,20 +180,21 @@ public final class LoomDirectoryHost: LoomAgentHost {
     }
 
     public func strings(matching query: String, limit: Int) -> [(key: String, value: String)] {
-        let words = query.lowercased().split(whereSeparator: { $0 == " " || $0 == "." }).map(String.init)
-        guard !words.isEmpty else { return [] }
         let compact = query.lowercased()
-        let hits = table().filter { entry in
-            let key = entry.key.lowercased(), value = entry.value.lowercased()
-            return words.allSatisfy { key.contains($0) || value.contains($0) }
+        let words = compact.split(whereSeparator: { $0 == " " || $0 == "." }).map(String.init)
+        guard !words.isEmpty, limit > 0 else { return [] }
+        var hits = table().compactMap { entry -> (rank: Int, length: Int, key: String, value: String)? in
+            let key = entry.key.lowercased()
+            var value: String?
+            for word in words where !key.contains(word) {
+                if value == nil { value = entry.value.lowercased() }
+                guard value?.contains(word) == true else { return nil }
+            }
+            let rank = key.hasPrefix(compact) ? 0 : (value == nil ? 1 : 2)
+            return (rank, entry.key.count, entry.key, entry.value)
         }
-        func rank(_ e: (key: String, value: String)) -> Int {
-            let key = e.key.lowercased()
-            if key.hasPrefix(compact) { return 0 }
-            if words.allSatisfy({ key.contains($0) }) { return 1 }
-            return 2
-        }
-        return hits.map { ($0.key, $0.value) }.sorted { (rank($0), $0.key.count, $0.key) < (rank($1), $1.key.count, $1.key) }.prefix(limit).map { $0 }
+        hits.sort { ($0.rank, $0.length, $0.key) < ($1.rank, $1.length, $1.key) }
+        return hits.prefix(limit).map { ($0.key, $0.value) }
     }
 
     public func demo(source: String, title: String, id: String?) {

@@ -19,6 +19,23 @@ final class LoomDeveloperToolsTests: XCTestCase {
         return url
     }
 
+    func testStringSearchRanksEveryWordBeforeApplyingTheLimit() throws {
+        let folder = try workspace()
+        var strings = ["Chat.Pin": "A", "Chat.PinRow": "B", "Pin.Chat": "C", "Chat": "Pin", "Room": "Chat Pin", "Chat.Title": "Other"]
+        let host = LoomDirectoryHost(bundled: { [:] }, overrides: folder, renderDirectory: folder, prelude: nil,
+                                     context: { LoomUIContext(theme: .light, localize: { $0 }) }, strings: { strings })
+        func keys(_ query: String, _ limit: Int) -> [String] {
+            host.strings(matching: query, limit: limit).map(\.key)
+        }
+        XCTAssertEqual(keys("CHAT.Pin", 9), ["Chat.Pin", "Chat.PinRow", "Pin.Chat", "Chat", "Room"])
+        XCTAssertEqual(keys("chat pin", 2), ["Chat.Pin", "Pin.Chat"])
+        XCTAssertTrue(keys(" . ", 9).isEmpty)
+        XCTAssertTrue(keys("chat", 0).isEmpty)
+        XCTAssertTrue(keys("chat", -1).isEmpty)
+        strings = ["Café": "Écran", "Écran": "Cafe\u{301}"]
+        XCTAssertEqual(keys("cafe\u{301}", 2), ["Café", "Écran"])
+    }
+
     func testFlowDrivesTheRenderedScreenAndRejectsFalseExpectations() throws {
         let folder = try workspace()
         _ = try write("send.loom", """
