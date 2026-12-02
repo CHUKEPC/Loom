@@ -158,6 +158,35 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "rejected"), .null)
     }
 
+    func testRecordLambdasKeepKeyOrderAndEntryValues() throws {
+        let document = try compile("""
+        state firstMatch = nil
+        state firstIndex = -1
+        state names = []
+        state ranked = []
+        on process(rows, value) {
+            firstMatch = find(rows, entry => entry.value == value)
+            firstIndex = findIndex(rows, entry => entry.value == value)
+            names = map(rows, entry => entry.key)
+            ranked = sortBy(rows, entry => entry.value)
+        }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let rows: Value = ["delta": 1, "beta": 2, "alpha": 2]
+        let alpha: Value = ["key": "alpha", "value": 2]
+        let beta: Value = ["key": "beta", "value": 2]
+        let delta: Value = ["key": "delta", "value": 1]
+        XCTAssertTrue(runtime.handle("process", [rows, 2]))
+        XCTAssertEqual(runtime.value(of: "firstMatch"), alpha)
+        XCTAssertEqual(runtime.value(of: "firstIndex"), .int(0))
+        XCTAssertEqual(runtime.value(of: "names"), ["alpha", "beta", "delta"])
+        XCTAssertEqual(runtime.value(of: "ranked"), .list([delta, alpha, beta]))
+        XCTAssertTrue(runtime.handle("process", [rows, 0]))
+        XCTAssertEqual(runtime.value(of: "firstMatch"), .null)
+        XCTAssertEqual(runtime.value(of: "firstIndex"), .int(-1))
+    }
+
     private final class ManualTimers {
         final class Entry {
             let kind: LoomTimerKind
