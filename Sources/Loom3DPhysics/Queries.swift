@@ -164,7 +164,6 @@ extension P3World {
         withUnsafeTemporaryAllocation(of: V3.self, capacity: 8) { storage in
             let proxy = queryProxy(shape, storage.baseAddress!)
             let box = proxy.bounds(in: xf)
-            var found: [Int32] = []
             @inline(__always) func visit(_ s: Int32) {
                 guard shapes[s].category & mask != 0 else { return }
                 let other = shapeTransform(s, sims[shapes[s].body].transform)
@@ -174,11 +173,11 @@ extension P3World {
                     let out = p3Distance(proxy, target, xf.invMul(other))
                     overlaps = out.overlap || out.distance <= 0
                 }
-                if overlaps { found.append(s) }
+                if overlaps { results.append(s) }
             }
             staticTree.visit(box) { visit($0) }
             dynamicTree.visit(box) { visit($0) }
-            results.append(contentsOf: found.sorted())
+            results.sort()
         }
     }
 
