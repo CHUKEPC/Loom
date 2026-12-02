@@ -50,6 +50,28 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(representatives, (0..<3).map { P3HullBuilder.boxEdgeDirections[$0] })
     }
 
+    func testRotatedConvexHullUsesExpectedEdgeContact() {
+        let w = world()
+        let box = w.addShape(w.createBody(.init()), .box(halfExtents: V3(0.35, 0.45, 0.25)))
+        let hull = w.addShape(w.createBody(.init()), .hull(points: [
+            V3(-0.4, -0.2, -0.2), V3(0.6, -0.2, -0.2), V3(0, 0.6, 0), V3(0, -0.2, 0.55),
+        ]))
+        let rotation = simd_quatf(angle: 0.81, axis: simd_normalize(V3(0.5, 1, 2)))
+        let transform = P3Transform(p: V3(0.2, 0.2, 0.4), q: rotation)
+        let a = w.polyView(w.shapes[box].poly), b = w.polyView(w.shapes[hull].poly)
+        let scratch = P3Scratch()
+        var cache = P3SatCache()
+        for _ in 0..<2 {
+            let manifold = P3Collide.polys(a, b, transform, scratch, &cache)
+            XCTAssertEqual(manifold.count, 1)
+            XCTAssertEqual(manifold.p0.id, 0x8000_2000)
+            XCTAssertEqual(manifold.p0.separation, -0.120826, accuracy: 1e-5)
+            XCTAssertEqual(manifold.normal.x, 0.342754, accuracy: 1e-5)
+            XCTAssertEqual(manifold.normal.y, 0, accuracy: 1e-5)
+            XCTAssertEqual(manifold.normal.z, 0.939425, accuracy: 1e-5)
+        }
+    }
+
     func testHeightfieldTriangleMatchesGeneralSAT() {
         let w = world()
         let ground = w.createBody(P3BodyDef(type: .static))
