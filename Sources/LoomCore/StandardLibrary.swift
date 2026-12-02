@@ -66,6 +66,24 @@ extension VM {
                     return .list(parts)
                 }
             }
+            if separator == "\r\n" {
+                let bytes = text.utf8
+                var parts: [Value] = []
+                var start = bytes.startIndex
+                var search = start
+                while let newline = bytes[search...].firstIndex(of: 10) {
+                    search = bytes.index(after: newline)
+                    guard newline > start else { continue }
+                    let carriageReturn = bytes.index(before: newline)
+                    guard bytes[carriageReturn] == 13 else { continue }
+                    guard parts.count < collectionLimit - 1 else { return .null }
+                    parts.append(.string(String(decoding: bytes[start..<carriageReturn], as: UTF8.self)))
+                    start = search
+                }
+                if parts.isEmpty { return .list([first]) }
+                parts.append(.string(String(decoding: bytes[start...], as: UTF8.self)))
+                return .list(parts)
+            }
             var parts: [Value] = []
             var start = text.startIndex
             while let match = text.range(of: separator, options: .literal, range: start..<text.endIndex) {
