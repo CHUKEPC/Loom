@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import LoomAudio
 import LoomAudioPayload
@@ -109,6 +110,40 @@ final class AudioPayloadTests: XCTestCase {
             return samples[frame].bitPattern != expected.bitPattern
         }
         XCTAssertNil(mismatch)
+    }
+
+    func testBuiltinMusicKeepsItsSamplesAtNoteBoundaries() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let frames: [AVAudioFramePosition] = [11_999, 12_000, 12_001, 24_000, 24_001, 96_000, 96_001]
+        let tracks: [(String, [Float])] = [
+            ("builtin:music1", [0.05341665, 0.05131409, 0.09840129, 0.04079590, 0.01383862, 0.01318817, 0.02085208]),
+            ("builtin:music2", [0.03862915, 0.04373150, 0.01191466, 0.04079590, 0.01195571, 0.01318817, 0.02106835]),
+        ]
+        for (index, track) in tracks.enumerated() {
+            let (name, expected) = track
+            let clip = try XCTUnwrap(LoomAudioSynth.make(name))
+            XCTAssertEqual(clip.channels, 2)
+            XCTAssertEqual(clip.frames, 384_000)
+            XCTAssertEqual(clip.sourceRate, 48_000)
+            let url = directory.appendingPathComponent("music\(index).caf")
+            do {
+                let writer = try AVAudioFile(forWriting: url, settings: clip.buffer.format.settings,
+                                             commonFormat: .pcmFormatFloat32, interleaved: false)
+                try writer.write(from: clip.buffer)
+            }
+            let reader = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 1))
+            for (frame, peak) in zip(frames, expected) {
+                reader.framePosition = frame
+                try reader.read(into: buffer, frameCount: 1)
+                XCTAssertEqual(buffer.frameLength, 1)
+                let sample = LoomAudioClip(name: name, buffer: buffer, sourceRate: clip.sourceRate)
+                XCTAssertEqual(sample.peak(), peak, accuracy: 0.000001, "\(name) frame \(frame)")
+            }
+        }
     }
 
     func testRejectsMalformedHeaders() {

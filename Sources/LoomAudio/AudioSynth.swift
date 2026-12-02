@@ -125,8 +125,9 @@ public enum LoomAudioSynth {
         let bpm = 120.0
         let beat = 60 / bpm
         let bars = progression.count
-        let seconds = Double(bars) * 4 * beat
-        let n = Int(seconds * rate)
+        let eighthDuration = beat / 2
+        let eighthFrames = Int(eighthDuration * rate)
+        let n = bars * 8 * eighthFrames
         var left = [Float](repeating: 0, count: n)
         var right = [Float](repeating: 0, count: n)
         func semitoneRatio(_ semitones: Int) -> Double { pow(2, Double(semitones) / 12) }
@@ -139,23 +140,26 @@ public enum LoomAudioSynth {
         }
         let leadNotes = [0, 2, 4, 7, 9, 12]
         let leadRatios = (0..<(bars * 8)).map { _ in semitoneRatio(leadNotes[Int(step() % 6)]) }
-        for i in 0..<n {
-            let t = Double(i) / rate
-            let bar = min(bars - 1, Int(t / (4 * beat)))
-            let chord = chords[bar]
-            let eighth = Int(t / (beat / 2))
-            let te = t - Double(eighth) * beat / 2
+        for eighth in leadRatios.indices {
+            let chord = chords[eighth / 8]
+            let quarter = eighth / 2
+            let eighthStart = Double(eighth) * eighthDuration
+            let quarterStart = Double(quarter) * beat
             let arpF = chord * arpRatios[eighth % arpRatios.count]
-            let arpS = square(arpF * 2, t) * env(te, 0.003, beat / 2) * 0.07
-            let quarter = Int(t / beat)
-            let tq = t - Double(quarter) * beat
-            let bass = triangle(chord / 2, t) * env(tq, 0.005, beat) * 0.28
-            let leadF = chord * 2 * leadRatios[min(leadRatios.count - 1, eighth)]
-            let lead = triangle(leadF, t) * env(te, 0.01, beat / 2) * 0.09
-            let kick = quarter % 2 == 0 ? sine(55 * (1 + 2 * exp(-tq * 30)), tq) * exp(-tq * 12) * 0.35 : 0
-            let hat = whiteSample(t) * exp(-te * 60) * 0.05
-            left[i] = Float(bass + kick + arpS * 1.2 + lead * 0.7 + hat * 0.6)
-            right[i] = Float(bass + kick + arpS * 0.7 + lead * 1.2 + hat)
+            let leadF = chord * 2 * leadRatios[eighth]
+            let start = eighth * eighthFrames
+            for i in start..<(start + eighthFrames) {
+                let t = Double(i) / rate
+                let te = t - eighthStart
+                let tq = t - quarterStart
+                let arpS = square(arpF * 2, t) * env(te, 0.003, eighthDuration) * 0.07
+                let bass = triangle(chord / 2, t) * env(tq, 0.005, beat) * 0.28
+                let lead = triangle(leadF, t) * env(te, 0.01, eighthDuration) * 0.09
+                let kick = quarter % 2 == 0 ? sine(55 * (1 + 2 * exp(-tq * 30)), tq) * exp(-tq * 12) * 0.35 : 0
+                let hat = whiteSample(t) * exp(-te * 60) * 0.05
+                left[i] = Float(bass + kick + arpS * 1.2 + lead * 0.7 + hat * 0.6)
+                right[i] = Float(bass + kick + arpS * 0.7 + lead * 1.2 + hat)
+            }
         }
         return .stereo(name: name, left: left, right: right)
     }
