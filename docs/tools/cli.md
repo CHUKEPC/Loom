@@ -55,7 +55,7 @@ A screen argument can be a filename, or with `--repo <path>` the id of a screen 
 
 Choose a scenario from the preview toolbar. **Live state** restores the editor's initial host state. **Profile → Measure preview** produces the same open, update, and scroll report as the CLI, at the current preview size. A profile uses the scenario's `update` patch, or changes the first eligible scalar slot if no patch is supplied. A zero scroll distance means there was no visible scrollable range. Diagnostics are collected in a separate pass from instruction counts and elapsed time. Element counts group repeated instances by ID or document node when an ID is absent. The memory delta is process physical footprint. Milliseconds and memory can vary with system load.
 
-The editor **Journal** tab shows calls, replies, state changes, events and errors as they happen. `loomc run --journal` writes the same records as JSON, with a sequence and per-call durations in milliseconds. Source emissions have their own result rows. The journal uses the runtime's secure-slot redactor. Runtime hooks compile into Debug builds and builds with `LOOM_DIAGNOSTICS`; a normal Release build omits them.
+The editor **Journal** tab shows calls, replies, state changes, events and errors as they happen. `loomc run --journal` writes the same records as JSON, with a sequence and per-call durations in milliseconds. Source emissions have their own result rows. The journal uses the runtime's secure-slot redactor. The editor keeps the rendered text for overlapping entries in its latest 500-record window and formats new entries on refresh. Runtime hooks compile into Debug builds and builds with `LOOM_DIAGNOSTICS`; a normal Release build omits them.
 
 ## Rules and pitfalls
 

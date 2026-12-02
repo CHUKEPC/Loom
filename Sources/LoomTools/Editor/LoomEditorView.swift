@@ -131,6 +131,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         else { DispatchQueue.main.async { [weak self] in self?.refreshJournal() } }
     }
     private var journalRefreshPending = false
+    private weak var formattedJournal: LoomJournal?
+    private var firstJournalSequence = 0
+    private var journalLines: [String] = []
     let tree = EditorTree()
     private let inspectorTabs = NSTabView()
     private let bottomPanel = NSView()
@@ -2091,15 +2094,22 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     private func renderJournal() {
-        let entries = journal.entries.suffix(500)
-        let trace = entries.map { entry in
+        let snapshot = journal.tail(500)
+        if formattedJournal === journal {
+            journalLines.removeFirst(min(snapshot.firstSequence - firstJournalSequence, journalLines.count))
+        } else {
+            formattedJournal = journal
+            journalLines.removeAll(keepingCapacity: true)
+        }
+        firstJournalSequence = snapshot.firstSequence
+        for entry in snapshot.entries.dropFirst(journalLines.count) {
             let args = entry.arguments.map { "(" + $0.map(\.literal).joined(separator: ", ") + ")" } ?? ""
             let value = entry.value.map { " → " + $0.literal } ?? ""
             let duration = entry.durationMs.map { String(format: " (%.3f ms)", $0) } ?? ""
-            return "\(entry.kind)  \(entry.name)\(args)\(value)\(duration)"
+            journalLines.append("\(entry.kind)  \(entry.name)\(args)\(value)\(duration)")
         }
         let messages = config.documentScope?.journalEntries.map { "print  " + $0 } ?? []
-        let combined = (trace + messages).joined(separator: "\n")
+        let combined = (journalLines + messages).joined(separator: "\n")
         journalView.string = combined
         journalEmpty.isHidden = !combined.isEmpty
         if !combined.isEmpty { journalView.scrollToEndOfDocument(nil) }

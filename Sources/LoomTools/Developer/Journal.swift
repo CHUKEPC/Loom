@@ -33,6 +33,13 @@ public final class LoomJournal {
         return storage
     }
 
+    func tail(_ count: Int) -> (firstSequence: Int, entries: ArraySlice<LoomDiagnostics.Entry>) {
+        lock.lock()
+        defer { lock.unlock() }
+        let entries = storage.suffix(count)
+        return (discarded + entries.startIndex, entries)
+    }
+
     public var json: [String: Any] {
         lock.lock()
         let entries = storage
