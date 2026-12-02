@@ -179,7 +179,8 @@ struct ModuleGraph {
             edges += 1
             guard edges <= 256, stack.count < 32 else { throw ModuleFailure("too many module imports") }
             let input: LoomModuleSource
-            if path.hasPrefix("loom:") {
+            let builtinPath = path.hasPrefix("loom:")
+            if builtinPath {
                 guard let builtin = LoomBuiltinModules.source(path) else {
                     throw ModuleFailure("unknown built-in module \(path) (\(LoomBuiltinModules.names.joined(separator: ", ")))")
                 }
@@ -203,10 +204,7 @@ struct ModuleGraph {
             graph.sources[id] = input.id
             stack.append(input.id)
             defer { stack.removeLast() }
-            var lexer = Lexer(input.text, offsetBase: LoomCompiler.preludeBase)
-            var parser = Parser(try lexer.tokens())
-            let file = try parser.file()
-            guard file.isModule else { throw ModuleFailure("modules may declare types, enums, components, functions and let constants") }
+            let file = try builtinPath ? LoomBuiltinModules.parsed(input) : FileAST.parseModule(input.text)
             try connect(file, id: id, sourceID: input.id)
             return loaded[id] ?? ([:], [:])
         }
@@ -214,6 +212,14 @@ struct ModuleGraph {
 }
 
 extension FileAST {
+    static func parseModule(_ source: String) throws -> FileAST {
+        var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase)
+        var parser = Parser(try lexer.tokens())
+        let file = try parser.file()
+        guard file.isModule else { throw ModuleFailure("modules may declare types, enums, components, functions and let constants") }
+        return file
+    }
+
     var isModule: Bool {
         roots.isEmpty && handlers.isEmpty && sources.isEmpty && meta.isEmpty && shaders.isEmpty && voxels.isEmpty && gameAssets.isEmpty && title.isEmpty
             && state.allSatisfy { constantNames.contains($0.0) }
