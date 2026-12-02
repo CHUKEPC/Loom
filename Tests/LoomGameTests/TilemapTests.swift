@@ -357,6 +357,26 @@ final class TilemapTests: XCTestCase {
         }
     }
 
+    func testTileCodeTableRemainsValidAfterTileEdits() throws {
+        var terrain = try map(["#.=#", "s.##"], legend: ["#": 1, "=": 2, "s": 3], tiles: [
+            0: LoomTileInfo(collision: .solid),
+            1: LoomTileInfo(collision: .oneWay),
+            2: LoomTileInfo(collision: .slopeRight, trigger: "step"),
+        ])
+        let codes = LoomTileCodeTable(terrain, cells: 4)
+        let left = LoomTileRect(x: 0, y: 0, width: 2, height: 2)
+        let right = LoomTileRect(x: 2, y: 0, width: 2, height: 2)
+        XCTAssertEqual(terrain.colliders(region: left, codeTable: codes), terrain.colliders(region: left))
+        let original = terrain.colliders(region: right, codeTable: codes)
+        XCTAssertEqual(original, terrain.colliders(region: right))
+
+        terrain.setGid(layer: 0, x: 2, y: 0, gid: 3)
+        let rebuilt = terrain.colliders(region: right, codeTable: codes)
+        XCTAssertNotEqual(rebuilt, original)
+        XCTAssertEqual(rebuilt, terrain.colliders(region: right))
+        XCTAssertEqual(rebuilt.triggers.map(\.name), ["step"])
+    }
+
     func testCollidersPerformance() throws {
         try XCTSkipIf(LoomBenchCounters.counters() == nil, "thread instruction counters are unavailable")
         func instructions(_ work: () -> Void) -> UInt64 {

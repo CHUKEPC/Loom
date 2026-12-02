@@ -68,6 +68,7 @@ final class LoomGame2D {
         var anyDirty = true
         var triggers: [String] = []
         var blocked: [UInt8]?
+        var collisionCodes: LoomTileCodeTable?
         var visible = SIMD4<Int32>(0, 0, -1, -1)
         var columns: Int { (map.width + LoomGame2D.chunkTiles - 1) / LoomGame2D.chunkTiles }
         var rows: Int { (map.height + LoomGame2D.chunkTiles - 1) / LoomGame2D.chunkTiles }
@@ -646,6 +647,9 @@ extension LoomPhysicsPlugin {
         let n = LoomGame2D.chunkTiles
         var t = game.tilemaps[i]
         t.anyDirty = false
+        if t.collide && t.collisionCodes == nil {
+            t.collisionCodes = LoomTileCodeTable(t.map, cells: n * n)
+        }
         let s = config.scale
         let tw = Float(t.map.tileWidth) * t.scale / s, th = Float(t.map.tileHeight) * t.scale / s
         let base = V2(Float(t.origin.x), Float(t.origin.y)) / s
@@ -659,7 +663,7 @@ extension LoomPhysicsPlugin {
             }
             guard t.collide else { continue }
             let cx = k % t.columns, cy = k / t.columns
-            let c = t.map.colliders(region: LoomTileRect(x: cx * n, y: cy * n, width: n, height: n))
+            let c = t.map.colliders(region: LoomTileRect(x: cx * n, y: cy * n, width: n, height: n), codeTable: t.collisionCodes)
             guard !c.solids.isEmpty || !c.oneWays.isEmpty || !c.polygons.isEmpty || !c.triggers.isEmpty else { continue }
             let b = world.createBody(P2BodyDef(type: .static, position: base))
             guard b >= 0 else { continue }

@@ -44,6 +44,10 @@ extension LoomTilemap {
     }
 
     public func colliders(region: LoomTileRect) -> LoomTileColliders {
+        colliders(region: region, codeTable: nil)
+    }
+
+    package func colliders(region: LoomTileRect, codeTable: LoomTileCodeTable?) -> LoomTileColliders {
         var result = LoomTileColliders()
         guard Self.cellCount(width: width, height: height) != nil, layers.count <= Self.maxLayers,
               tilesets.count <= Self.maxTilesets else { return result }
@@ -55,7 +59,7 @@ extension LoomTilemap {
         let regionWidth = right - left
         let regionHeight = bottom - top
         let count = regionWidth * regionHeight
-        let table = LoomTileCodeTable(self, cells: count)
+        let table = codeTable ?? LoomTileCodeTable(self, cells: count)
         guard !table.isEmpty else { return result }
         var collisions = [UInt32](repeating: 0, count: count)
         var winners = [UInt32](repeating: 0, count: count)

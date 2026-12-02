@@ -351,7 +351,7 @@ struct LoomTileFlip {
     }
 }
 
-struct LoomTileCodeTable {
+package struct LoomTileCodeTable {
     static let collisionBits: UInt32 = 0xFF
     static let strengthBits: UInt32 = 0xF0
 
@@ -364,7 +364,7 @@ struct LoomTileCodeTable {
     var sparse: [UInt32: UInt32] = [:]
     var triggerNames: [String] = []
 
-    init(_ map: LoomTilemap, cells: Int = LoomTilemap.maxCells) {
+    package init(_ map: LoomTilemap, cells: Int = LoomTilemap.maxCells) {
         var entries: [(gid: UInt32, code: UInt32)] = []
         var triggerIndex: [String: UInt32] = [:]
         for (index, tileset) in map.tilesets.enumerated() {
