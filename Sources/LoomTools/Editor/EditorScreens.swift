@@ -41,7 +41,8 @@ extension LoomEditorConfiguration {
         let overrideFile = resolver.directory?.appendingPathComponent(id + ".loom")
         config.scenarioFile = overrideFile.flatMap { try? LoomScenarioFile.loadIfPresent(beside: $0) }
             ?? (try? LoomScenarioFile.loadIfPresent(beside: sourceURL))
-        config.trust = overridden == nil ? .app : resolver.overrideTrust
+        config.trust = overridden == nil ? .app : resolver.documentTrust
+        if overridden != nil, resolver.refusesSensitive { config.context.libraries = config.context.libraries.refusingSensitive() }
         config.moduleResolver = overridden == nil ? bundledModules : resolver.overrideModuleResolver
         config.sourceID = overridden == nil ? bundledID : overrideURL?.standardizedFileURL.resolvingSymlinksInPath().path
         return config
