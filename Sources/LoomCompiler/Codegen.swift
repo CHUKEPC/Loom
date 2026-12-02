@@ -333,26 +333,34 @@ struct Codegen {
     mutating func compileFunctions() throws {
         var pureFunctions = file.functions
         resolvedActionFunctions = file.actionFunctions
-        var promoted = true
-        while promoted {
-            promoted = false
-            for (name, af) in resolvedActionFunctions where !af.isAsync && af.body.count == 1 {
-                switch af.body[0] {
-                case let .host(hname, args, loc):
-                    if libraries.function(hname, kind: .pure) != nil && libraries.function(hname, kind: .action) == nil {
-                        resolvedActionFunctions.removeValue(forKey: name)
-                        pureFunctions.append((name, af.params, .call(hname, args, loc), af.loc))
-                        promoted = true
+        if !resolvedActionFunctions.isEmpty {
+            let knownPure = Set(pureFunctions.map(\.name))
+            var waiting: [String: [String]] = [:]
+            var ready: [String] = []
+            for (name, action) in file.actionFunctions where !action.isAsync && action.body.count == 1 {
+                switch action.body[0] {
+                case let .host(callee, _, _):
+                    if libraries.function(callee, kind: .pure) != nil && libraries.function(callee, kind: .action) == nil {
+                        ready.append(name)
                     }
-                case let .callAction(cname, args, loc):
-                    if Builtin.named(cname) != nil || EachOp.named(cname) != nil || pureFunctions.contains(where: { $0.name == cname }) {
-                        resolvedActionFunctions.removeValue(forKey: name)
-                        pureFunctions.append((name, af.params, .call(cname, args, loc), af.loc))
-                        promoted = true
+                case let .callAction(callee, _, _):
+                    if Builtin.named(callee) != nil || EachOp.named(callee) != nil || knownPure.contains(callee) {
+                        ready.append(name)
+                    } else if file.actionFunctions[callee] != nil {
+                        waiting[callee, default: []].append(name)
                     }
                 default:
                     break
                 }
+            }
+            while let name = ready.popLast(), let action = resolvedActionFunctions.removeValue(forKey: name) {
+                switch action.body[0] {
+                case let .host(callee, args, loc), let .callAction(callee, args, loc):
+                    pureFunctions.append((name, action.params, .call(callee, args, loc), action.loc))
+                default:
+                    break
+                }
+                if let callers = waiting.removeValue(forKey: name) { ready.append(contentsOf: callers) }
             }
         }
         pureFunctions.sort { $0.loc.offset < $1.loc.offset }

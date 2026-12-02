@@ -27,6 +27,8 @@ JSON decoding converts plain integers from their scanned digits. Decimal and exp
 
 Type checking a fully populated record literal validates each supplied field once. For a partial literal it finds the first absent required field in lexical order.
 
+The compiler follows direct wrapper calls from known pure functions. Each wrapper is considered once before bytecode generation.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.

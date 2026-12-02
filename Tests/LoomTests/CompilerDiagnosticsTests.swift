@@ -94,6 +94,46 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(compileError(source(#""kept": "four""#))?.message, "expected int, got string")
     }
 
+    func testForwardingChainsResolvePureFunctionsWithoutPromotingActions() throws {
+        let source = #"""
+        import probe
+        state n = 1
+        func begin(value) { second(value) }
+        func second(value) { leaf(value) }
+        func sibling(value) { leaf(value) }
+        func leaf(value) = value * 2
+        func host(value) { probe.identity(value) }
+        func viaHost(value) { host(value) }
+        func update(value) { n = value }
+        func viaAction(value) { update(value) }
+        on select(value) { viaAction(value) }
+        Text("\(begin(n)) \(sibling(n)) \(viaHost(n))")
+        """#
+        let library = LoomLibrary(name: "probe", summary: "Test functions", functions: [
+            LoomFunction("identity", ["value"], kind: .pure, access: .public, summary: "Return the value")
+        ])
+        let libraries = LoomLibraries([library])
+        libraries.implement("probe.identity") { $0.first ?? .null }
+        let document = try LoomCompiler.compile(source, libraries: libraries)
+        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        XCTAssertEqual(runtime.root.style.text, "2 2 1")
+        XCTAssertTrue(runtime.handle("select", [.int(4)]))
+        _ = runtime.flush()
+        XCTAssertEqual(runtime.root.style.text, "8 8 4")
+    }
+
+    func testUnresolvedForwardingCyclesRemainActions() throws {
+        let source = #"""
+        state n = 1
+        func a(value) { b(value) }
+        func b(value) { a(value) }
+        Text("\(a(n))")
+        """#
+        let error = try XCTUnwrap(compileError(source))
+        XCTAssertEqual(error.message, "a is an action function; call it inside an action")
+        XCTAssertEqual(error.line, 4)
+    }
+
     func testStateInitialiserOverTheFoldBudgetIsAnError() {
         let error = compileError("""
         state small = map(range(3), i => ["id": i])
