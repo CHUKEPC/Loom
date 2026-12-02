@@ -101,6 +101,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
     static let titleInset: CGFloat = 9
     static let clearInset: CGFloat = 8
     static let poppedScale: CGFloat = 0.6
+    static let minInputWidth: CGFloat = 80
     static let maxHeight: CGFloat = 108
     static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
 
@@ -474,14 +475,13 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         for (index, w) in widths.enumerated() {
             origins.append(point)
             point.x += w + between.x
-            let nextWidth = index == widths.count - 1 ? mainw / 3 : widths[index + 1]
+            let nextWidth = index == widths.count - 1 ? min(LoomTokenizedView.minInputWidth, mainw / 3) : widths[index + 1]
             if mainw - (point.x + nextWidth + between.x) < between.x {
                 point.x = between.x
                 point.y += LoomTokenizedView.tokenHeight + between.y
             }
         }
-        let extraLine = mainw - point.x > mainw / 3
-        return (origins, point, max(point.y + between.y + (extraLine ? 22 : 0), 30))
+        return (origins, point, max(point.y + LoomTokenizedView.tokenHeight + between.y, 30))
     }
 
     public static func height(titles: [String], width: CGFloat, font: NSFont = .systemFont(ofSize: 14)) -> CGFloat {
