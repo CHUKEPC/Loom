@@ -118,25 +118,28 @@ public enum LoomAudioSynth {
         let n = Int(seconds * rate)
         var left = [Float](repeating: 0, count: n)
         var right = [Float](repeating: 0, count: n)
-        let arp = [0, 4, 7, 12, 7, 4, 0, 7]
+        func semitoneRatio(_ semitones: Int) -> Double { pow(2, Double(semitones) / 12) }
+        let chords = progression.map { root * semitoneRatio($0) }
+        let arpRatios = [0, 4, 7, 12, 7, 4, 0, 7].map(semitoneRatio)
         var state = seed
         func step() -> UInt64 {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return state >> 33
         }
-        let melody = (0..<(bars * 8)).map { _ in [0, 2, 4, 7, 9, 12][Int(step() % 6)] }
+        let leadNotes = [0, 2, 4, 7, 9, 12]
+        let leadRatios = (0..<(bars * 8)).map { _ in semitoneRatio(leadNotes[Int(step() % 6)]) }
         for i in 0..<n {
             let t = Double(i) / rate
             let bar = min(bars - 1, Int(t / (4 * beat)))
-            let chord = root * pow(2, Double(progression[bar]) / 12)
+            let chord = chords[bar]
             let eighth = Int(t / (beat / 2))
             let te = t - Double(eighth) * beat / 2
-            let arpF = chord * pow(2, Double(arp[eighth % arp.count]) / 12)
+            let arpF = chord * arpRatios[eighth % arpRatios.count]
             let arpS = square(arpF * 2, t) * env(te, 0.003, beat / 2) * 0.07
             let quarter = Int(t / beat)
             let tq = t - Double(quarter) * beat
             let bass = triangle(chord / 2, t) * env(tq, 0.005, beat) * 0.28
-            let leadF = chord * 2 * pow(2, Double(melody[min(melody.count - 1, eighth)]) / 12)
+            let leadF = chord * 2 * leadRatios[min(leadRatios.count - 1, eighth)]
             let lead = triangle(leadF, t) * env(te, 0.01, beat / 2) * 0.09
             let kick = quarter % 2 == 0 ? sine(55 * (1 + 2 * exp(-tq * 30)), tq) * exp(-tq * 12) * 0.35 : 0
             let hat = whiteSample(t) * exp(-te * 60) * 0.05
