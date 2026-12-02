@@ -715,8 +715,7 @@ extension LoomCompletion {
         let tokens = (try? lexer.tokens()) ?? lexer.produced
         for i in tokens.indices.dropLast(3) where tokens[i].kind == .ident("import") {
             guard tokens[i + 1].kind == .ident(alias), tokens[i + 2].kind == .ident("from"),
-                  case let .string(path) = tokens[i + 3].kind, path.utf8.count <= 512,
-                  (path.hasPrefix("./") || path.hasPrefix("../")), path.hasSuffix(".loom") else { continue }
+                  let path = fileImportPath(tokens[i + 3]) else { continue }
             return loadModuleItems(path: path, alias: alias, resolve: resolve, sourceID: data.sourceID)
         }
         return nil
@@ -728,11 +727,45 @@ extension LoomCompletion {
         let tokens = (try? lexer.tokens()) ?? lexer.produced
         var out: [LoomCompletionItem] = []
         for i in tokens.indices.dropLast() where tokens[i].kind == .ident("import") {
-            guard case let .string(path) = tokens[i + 1].kind, path.utf8.count <= 512,
-                  (path.hasPrefix("./") || path.hasPrefix("../")), path.hasSuffix(".loom") else { continue }
+            guard let path = fileImportPath(tokens[i + 1]) else { continue }
             out += loadModuleItems(path: path, alias: nil, resolve: resolve, sourceID: data.sourceID)
         }
         return out
+    }
+
+    static func browserModuleEntries(_ symbols: DocumentSymbols, data: LoomCompletionData) -> [LoomDocEntry] {
+        guard let resolve = data.moduleResolver, symbols.source.contains("import") else { return [] }
+        let tokens: [Token]
+        if symbols.tokens.last?.kind == .eof {
+            tokens = symbols.tokens
+        } else {
+            var lexer = Lexer(symbols.source)
+            tokens = (try? lexer.tokens()) ?? lexer.produced
+        }
+        var unaliasedPaths: [String] = []
+        var pathsByAlias: [String: String] = [:]
+        for i in tokens.indices.dropLast() where tokens[i].kind == .ident("import") {
+            if let path = fileImportPath(tokens[i + 1]) {
+                unaliasedPaths.append(path)
+            } else if i + 3 < tokens.count, case let .ident(alias) = tokens[i + 1].kind,
+                      !alias.isEmpty, symbols.moduleAliases[alias] != nil, pathsByAlias[alias] == nil,
+                      tokens[i + 2].kind == .ident("from"), let path = fileImportPath(tokens[i + 3]) {
+                pathsByAlias[alias] = path
+            }
+        }
+        var entries = unaliasedPaths.flatMap { loadModuleItems(path: $0, alias: nil, resolve: resolve, sourceID: data.sourceID).compactMap(\.doc) }
+        for alias in pathsByAlias.keys.sorted() {
+            if let path = pathsByAlias[alias] {
+                entries += loadModuleItems(path: path, alias: alias, resolve: resolve, sourceID: data.sourceID).compactMap(\.doc)
+            }
+        }
+        return entries
+    }
+
+    private static func fileImportPath(_ token: Token) -> String? {
+        guard case let .string(path) = token.kind, path.utf8.count <= 512,
+              (path.hasPrefix("./") || path.hasPrefix("../")), path.hasSuffix(".loom") else { return nil }
+        return path
     }
 
     private static func loadModuleItems(path: String, alias: String?, resolve: LoomModuleResolver, sourceID: String?) -> [LoomCompletionItem] {

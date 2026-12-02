@@ -1089,10 +1089,9 @@ extension LoomCompletion {
     public static func browserSections(source: String, data: LoomCompletionData, query: String = "", filter: LoomBrowserFilter = .all) -> [LoomBrowserSection] {
         let index = LoomCompletionIndex.shared(for: data)
         let symbols = data.documentSymbols(for: source)
-        let moduleEntries = (unaliasedModuleItems(source, data: data) + symbols.moduleAliases.keys.sorted().flatMap {
-            moduleMembers(source, alias: $0, data: data) ?? []
-        }).compactMap(\.doc)
-        return index.browserSections(trust: data.trust, importedLibraries: symbols.importedLibraries, documentEntries: symbols.allDocEntries(), moduleEntries: moduleEntries, pluginExtensionPoints: data.pluginExtensionPoints, query: query, filter: filter)
+        let documentEntries = filter == .all ? symbols.allDocEntries() : []
+        let moduleEntries = filter == .all ? browserModuleEntries(symbols, data: data) : []
+        return index.browserSections(trust: data.trust, importedLibraries: symbols.importedLibraries, documentEntries: documentEntries, moduleEntries: moduleEntries, pluginExtensionPoints: data.pluginExtensionPoints, query: query, filter: filter)
     }
 
     private static func libraryEntry(_ library: LoomCompletionIndex.IndexedLibrary, name: String, afterAwait: Bool, data: LoomCompletionData) -> LoomDocEntry? {
