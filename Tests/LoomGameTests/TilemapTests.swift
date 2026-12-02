@@ -94,6 +94,19 @@ final class TilemapTests: XCTestCase {
         XCTAssertEqual(dotted.gids, [7])
     }
 
+    func testAsciiLegendMatchesCharacterSemanticsAndPadding() throws {
+        let legend: [Character: UInt32] = ["K": .max, " ": 17, ".": 9, "\r\n": 3, "é": 5]
+        let bytes = try LoomTilemap.ascii(rows: ["K.", " "], legend: legend)
+        XCTAssertEqual(bytes.gids, [.max, 9, 17, 0])
+        let clusters = try LoomTilemap.ascii(rows: ["K\r\n", "e\u{301}."], legend: legend)
+        XCTAssertEqual(clusters.gids, [.max, 3, 5, 9])
+        for rows in [["K.", " ?"], ["é.", " ?"]] {
+            XCTAssertThrowsError(try LoomTilemap.ascii(rows: rows, legend: legend)) {
+                XCTAssertEqual(($0 as? LoomTilemapError)?.message, "unknown ascii tile '?' at 1,1")
+            }
+        }
+    }
+
     func testAsciiRejectsUnknownAndLimits() {
         XCTAssertThrowsError(try LoomTilemap.ascii(rows: ["#?"], legend: ["#": 1]))
         XCTAssertThrowsError(try LoomTilemap.ascii(rows: [], legend: [:]))

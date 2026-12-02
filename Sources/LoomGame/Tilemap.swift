@@ -243,14 +243,38 @@ public struct LoomTilemap: Equatable {
         guard !rows.isEmpty else { throw LoomTilemapError("ascii map has no rows") }
         guard rows.count <= maxSide else { throw LoomTilemapError("ascii map has \(rows.count) rows, limit \(maxSide)") }
         var width = 0
+        var singleByteCells = true
         for row in rows {
             let count = row.count
             guard count <= maxSide else { throw LoomTilemapError("ascii row has \(count) columns, limit \(maxSide)") }
             width = max(width, count)
+            if row.utf8.count != count { singleByteCells = false }
         }
         guard width > 0 else { throw LoomTilemapError("ascii map is empty") }
         guard width * rows.count <= maxCells else { throw LoomTilemapError("ascii map has \(width * rows.count) cells, limit \(maxCells)") }
         var gids = [UInt32](repeating: 0, count: width * rows.count)
+        if singleByteCells {
+            var codes = [UInt32?](repeating: nil, count: 128)
+            codes[Int(UInt8(ascii: "."))] = legend["."] ?? 0
+            codes[Int(UInt8(ascii: " "))] = legend[" "] ?? 0
+            for (y, row) in rows.enumerated() {
+                let start = y * width
+                for (x, byte) in row.utf8.enumerated() {
+                    let index = Int(byte)
+                    if let gid = codes[index] {
+                        gids[start + x] = gid
+                    } else {
+                        let character = Character(UnicodeScalar(byte))
+                        guard let gid = legend[character] else {
+                            throw LoomTilemapError("unknown ascii tile '\(character)' at \(x),\(y)")
+                        }
+                        codes[index] = gid
+                        gids[start + x] = gid
+                    }
+                }
+            }
+            return (width, rows.count, gids)
+        }
         for (y, row) in rows.enumerated() {
             var x = 0
             for character in row {
