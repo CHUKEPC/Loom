@@ -308,9 +308,9 @@ public struct LoomDeveloperCommand {
         var libraries: [String] = []
         let imports: [String]
 
-        mutating func recordReferences(in source: String, file: URL, relativePath: @autoclosure () -> String) {
+        mutating func recordReferences(in source: String, canImplementLibrary: Bool, relativePath: @autoclosure () -> String) {
             if source.contains("\"\(id)\"") { hosts.append(relativePath()) }
-            if imports.contains(where: { source.contains("\"\($0).") && (source.contains(".implement") || file.lastPathComponent.hasSuffix("LoomLibrary.swift")) }) {
+            if canImplementLibrary, imports.contains(where: { source.contains("\"\($0).") }) {
                 libraries.append(relativePath())
             }
         }
@@ -439,6 +439,7 @@ public struct LoomDeveloperCommand {
         if found.isEmpty { return [] }
         let keys = Set(found.map(\.key))
         var matchedScreens: [(keys: Set<String>, screen: FindScreenMatch)] = []
+        var screenIndicesByPackage: [URL: [Int]] = [:]
         let screens = LoomDirectoryHost.repositoryScreens(root: root)
         func relative(_ url: URL) -> String { url.path.replacingOccurrences(of: root.path + "/", with: "") }
         for (id, file) in screens.sorted(by: { $0.key < $1.key }) {
@@ -447,21 +448,25 @@ public struct LoomDeveloperCommand {
             if matching.isEmpty { continue }
             let index = try LoomSourceIndex.scan(source)
             let pkg = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            var match = FindScreenMatch(id: id, file: relative(file), imports: index.imports)
-            for file in walk(pkg, matching: { $0.pathExtension == "swift" }) {
+            screenIndicesByPackage[pkg, default: []].append(matchedScreens.count)
+            matchedScreens.append((keys: matching, screen: FindScreenMatch(id: id, file: relative(file), imports: index.imports)))
+        }
+        func scan<Indices: Collection>(_ files: [URL], for indices: Indices) where Indices.Element == Int {
+            let hasImports = indices.contains { !matchedScreens[$0].screen.imports.isEmpty }
+            for file in files {
                 guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                match.recordReferences(in: source, file: file, relativePath: relative(file))
+                let canImplement = hasImports && (file.lastPathComponent.hasSuffix("LoomLibrary.swift") || source.contains(".implement"))
+                for i in indices {
+                    matchedScreens[i].screen.recordReferences(in: source, canImplementLibrary: canImplement, relativePath: relative(file))
+                }
             }
-            matchedScreens.append((keys: matching, screen: match))
+        }
+        for (package, indices) in screenIndicesByPackage {
+            scan(walk(package) { $0.pathExtension == "swift" }, for: indices)
         }
         if !matchedScreens.isEmpty {
             let appFiles = hostSources.flatMap { path in walk(root.appendingPathComponent(path)) { $0.pathExtension == "swift" } }
-            for file in appFiles {
-                guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                for i in matchedScreens.indices {
-                    matchedScreens[i].screen.recordReferences(in: source, file: file, relativePath: relative(file))
-                }
-            }
+            scan(appFiles, for: matchedScreens.indices)
         }
         var matches: [String: [FindScreenMatch]] = [:]
         for (keys, screen) in matchedScreens {

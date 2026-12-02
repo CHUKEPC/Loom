@@ -41,6 +41,8 @@ Lower-level commands:
 
 Each `loomc tool` invocation discovers bundled screen IDs and paths once, on its first screen lookup. It reads source, bytecode, and override files when needed.
 
+When several screens match a localization query, `find` scans each shared package source directory once. Each screen lists references from its own package first, followed by references from the configured host source directories.
+
 A screen argument can be a filename, or with `--repo <path>` the id of a screen in that repository (`packages/<package>/Sources/<target>/Loom/<id>.loom`, such as `settings.main`). Each developer command accepts `--json` and exits nonzero on failure. JSON output is one object with an `ok` field. A compiler warning is reported without failing the command. `check`, `test`, `shot`, `tree`, `profile` and `run` also take:
 
 | Flag | Meaning |
