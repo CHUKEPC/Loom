@@ -31,6 +31,8 @@ Functions can also use method syntax, for example `names.unique().join(", ")`.
 | Encode and identify | `sha256("abc")` returns lowercase SHA-256 hex. `base64(text)` and `base64Decode(encoded)` use UTF-8 and return `nil` for invalid Base64 or UTF-8. `uuid("inbox:42")` derives a stable version-8 UUID from the seed string. |
 | Test a pattern | `regexMatches("ticket42", "^[a-z]+[0-9]+$")` returns a boolean, or `nil` for an unsupported pattern or an input over budget. `regexExtract(text, pattern, group?)` returns the first match (or a group of it), `regexFindAll(text, pattern, limit?, group?)` every match. |
 
+`parseInt` and `parseDouble` skip trimming when the input starts and ends with printable nonspace ASCII. Other string inputs still trim whitespace and newlines before conversion.
+
 A regex searches for a substring unless anchored. It supports literals, dot,
 character classes and ranges, grouping, alternation, `^$`, `?*+`, and escapes such as `\\d`.
 It runs without backtracking. The pattern limit is 128 UTF-8 bytes and the

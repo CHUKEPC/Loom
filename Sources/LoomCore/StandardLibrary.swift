@@ -147,8 +147,7 @@ extension VM {
             case let .int(n): return .int(n)
             case let .double(d): return d.isFinite && abs(d) < 9.2e18 ? .int(Int(d)) : .null
             case let .string(s):
-                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty, trimmed.utf8.count <= 32, let n = Int(trimmed) else { return .null }
+                guard let text = numericText(s, limit: 32), let n = Int(text) else { return .null }
                 return .int(n)
             default: return .null
             }
@@ -157,8 +156,7 @@ extension VM {
             case let .int(n): return .double(Double(n))
             case let .double(d): return d.isFinite ? .double(d) : .null
             case let .string(s):
-                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty, trimmed.utf8.count <= 64, let d = Double(trimmed), d.isFinite else { return .null }
+                guard let text = numericText(s, limit: 64), let d = Double(text), d.isFinite else { return .null }
                 return .double(d)
             default: return .null
             }
@@ -250,6 +248,16 @@ extension VM {
             else { output.append(byte) }
         }
         return .string(String(decoding: output, as: UTF8.self))
+    }
+
+    private static func numericText(_ text: String, limit: Int) -> String? {
+        let bytes = text.utf8
+        if let first = bytes.first, (33...126).contains(first),
+           let last = bytes.last, (33...126).contains(last) {
+            return bytes.count <= limit ? text : nil
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.utf8.count <= limit ? trimmed : nil
     }
 
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
