@@ -545,7 +545,7 @@ public final class P2World {
         shapes[id].fat = shapeAABB(id, xf).inflated(margin)
         shapes[id].proxy = data.tree == 0 ? staticTree.insert(shapes[id].fat, data: id) : dynamicTree.insert(shapes[id].fat, data: id)
         markMoved(id)
-        updateMass(body)
+        if sims[body].type != .static { updateMass(body) }
         return id
     }
 

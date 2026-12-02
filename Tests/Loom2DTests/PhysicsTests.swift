@@ -24,6 +24,31 @@ final class PhysicsTests: XCTestCase {
         return ids
     }
 
+    func testStaticCompoundShapesKeepTheBodyOriginAndSupportDynamicBodies() {
+        let world = P2World()
+        let floor = world.createBody(P2BodyDef(type: .static, position: V2(0, -0.5)))
+        let shapeDef = P2ShapeDef(density: 10)
+        for i in -12...12 {
+            let shape = world.addShape(floor, .box(halfWidth: 0.5, halfHeight: 0.5,
+                center: V2(Float(i), 0), angle: 0, radius: 0), shapeDef)
+            XCTAssertGreaterThanOrEqual(shape, 0)
+        }
+        XCTAssertEqual(world.position(floor), V2(0, -0.5))
+        XCTAssertEqual(world.center(floor), V2(0, -0.5))
+        XCTAssertEqual(world.mass(floor), 0)
+        XCTAssertEqual(world.inertia(floor), 0)
+        XCTAssertFalse(world.isAwake(floor))
+        world.setTransform(floor, position: V2(0, 0.5), angle: 0)
+        XCTAssertEqual(world.queryPoint(V2(12, 0.5)), floor)
+        XCTAssertNil(world.queryPoint(V2(12, -0.5)))
+
+        let ball = world.createBody(P2BodyDef(type: .dynamic, position: V2(8, 3)))
+        world.addShape(ball, .circle(0.5))
+        for _ in 0..<120 { world.step(1 / 60) }
+        XCTAssertEqual(world.position(ball).y, 1.5, accuracy: 0.02)
+        XCTAssertGreaterThan(world.mass(ball), 0)
+    }
+
     func testFallingCircleRestsOnGround() {
         let w = P2World()
         _ = ground(w)

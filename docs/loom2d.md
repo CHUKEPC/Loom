@@ -97,6 +97,8 @@ All trust levels also share these limits:
 
 ## Benchmarks and profiling
 
+Static bodies skip mass and extent recomputation as shapes are attached. A tilemap chunk can add many shapes to one static body, so registration inserts each collider into the broad phase without walking the body's existing shapes.
+
 ```sh
 swift build -c release --product loom2dbench && .build/release/loom2dbench
 ```
