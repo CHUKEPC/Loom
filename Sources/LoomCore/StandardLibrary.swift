@@ -106,17 +106,17 @@ extension VM {
             return low < 0 ? second : high > 0 ? args[2] : first
         case .regexMatches:
             guard let text = first.asString, let pattern = second.asString,
-                  let result = LoomRegex.matches(text, pattern: pattern) else { return .null }
+                  let result = LoomRegex.matches(text, pattern: pattern, cache: (env as? HostEnvironment)?.regexPrograms) else { return .null }
             return .bool(result)
         case .regexExtract:
             guard let text = first.asString, let pattern = second.asString else { return .null }
             let group = args.count > 2 ? (args[2].asInt ?? 0) : 0
-            return LoomRegex.extract(text, pattern: pattern, group: group).map(Value.string) ?? .null
+            return LoomRegex.extract(text, pattern: pattern, group: group, cache: (env as? HostEnvironment)?.regexPrograms).map(Value.string) ?? .null
         case .regexFindAll:
             guard let text = first.asString, let pattern = second.asString else { return .null }
             let limit = args.count > 2 ? (args[2].asInt ?? 32) : 32
             let group = args.count > 3 ? (args[3].asInt ?? 0) : 0
-            guard let items = LoomRegex.findAll(text, pattern: pattern, limit: limit, group: group) else { return .null }
+            guard let items = LoomRegex.findAll(text, pattern: pattern, limit: limit, group: group, cache: (env as? HostEnvironment)?.regexPrograms) else { return .null }
             return .list(items.map(Value.string))
         case .parseInt:
             switch first {
