@@ -1183,12 +1183,11 @@ public enum VM {
             return acc
         case .sort:
             guard let l = a0.asList else { return .null }
-            let field = args.count > 1 ? LoomFieldSite.make(a1.text) : nil
-            return .list(l.sorted { x, y in
-                let a = field.map { VM.field(x, $0) } ?? x
-                let b = field.map { VM.field(y, $0) } ?? y
-                return (compare(a, b) ?? 0) < 0
-            })
+            guard args.count > 1 else { return .list(l.sorted { (compare($0, $1) ?? 0) < 0 }) }
+            let site = LoomFieldSite.make(a1.text)
+            let keys = l.map { field($0, site) }
+            let order = l.indices.sorted { (compare(keys[$0], keys[$1]) ?? 0) < 0 }
+            return .list(order.map { l[$0] })
         case .reverse:
             if case let .string(s) = a0 { return string(String(s.reversed())) }
             return .list((a0.asList ?? []).reversed())

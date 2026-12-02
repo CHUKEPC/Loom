@@ -55,6 +55,27 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testSortByFieldKeepsTiesStableAndUsesTheRequestedField() throws {
+        let document = try compile("""
+        state result = []
+        on sortRows(rows, key) { result = sort(rows, key) }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let rows: [Value] = [
+            .record(["rank": 2, "name": "B"]),
+            .record(["rank": 1, "name": "C"]),
+            .record(["rank": 2, "name": "A"])
+        ]
+        XCTAssertTrue(runtime.handle("sortRows", [.list(rows), "rank"]))
+        XCTAssertEqual(runtime.value(of: "result"), .list([rows[1], rows[0], rows[2]]))
+        XCTAssertTrue(runtime.handle("sortRows", [.list(rows), "name"]))
+        XCTAssertEqual(runtime.value(of: "result"), .list([rows[2], rows[0], rows[1]]))
+
+        XCTAssertTrue(runtime.handle("sortRows", [[[2, 3], [1]], "count"]))
+        XCTAssertEqual(runtime.value(of: "result"), [[1], [2, 3]])
+    }
+
     func testTypedRecordsAndEnumCases() throws {
         let document = try compile("""
         type Message { id: string, text: string, date: int? }
