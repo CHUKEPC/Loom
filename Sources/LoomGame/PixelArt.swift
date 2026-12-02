@@ -89,13 +89,20 @@ public struct LoomPixelArt: Equatable {
 
     public func premultipliedRGBA() -> [UInt8] {
         var out = [UInt8](repeating: 0, count: width * height * 4)
-        for (i, c) in indices.enumerated() where c != 0 && Int(c) < palette.count {
-            let p = palette[Int(c)]
-            let a = UInt32(p & 0xFF)
-            out[i * 4] = UInt8((p >> 24 & 0xFF) * a / 255)
-            out[i * 4 + 1] = UInt8((p >> 16 & 0xFF) * a / 255)
-            out[i * 4 + 2] = UInt8((p >> 8 & 0xFF) * a / 255)
-            out[i * 4 + 3] = UInt8(a)
+        let colors = palette.prefix(256).map { p -> SIMD4<UInt8> in
+            let a = p & 0xFF
+            let r = UInt8((p >> 24 & 0xFF) * a / 255)
+            let g = UInt8((p >> 16 & 0xFF) * a / 255)
+            let b = UInt8((p >> 8 & 0xFF) * a / 255)
+            return SIMD4(r, g, b, UInt8(a))
+        }
+        for (i, c) in indices.enumerated() where c != 0 && Int(c) < colors.count {
+            let rgba = colors[Int(c)]
+            let offset = i * 4
+            out[offset] = rgba.x
+            out[offset + 1] = rgba.y
+            out[offset + 2] = rgba.z
+            out[offset + 3] = rgba.w
         }
         return out
     }

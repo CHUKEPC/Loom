@@ -45,6 +45,16 @@ struct BoxWorld: LoomPlatformerWorld {
 }
 
 final class CoreTests: XCTestCase {
+    func testPixelArtPremultipliesPaletteChannelsIndependently() {
+        let art = LoomPixelArt(width: 4, height: 2,
+                               palette: [0xFFFFFFFF, 0xFE010580, 0xFA8040FF, 0xABCDEF00],
+                               indices: [1, 0, 2, 1, 3, 5, 2, 0])
+        XCTAssertEqual(art.premultipliedRGBA(), [
+            127, 0, 2, 128, 0, 0, 0, 0, 250, 128, 64, 255, 127, 0, 2, 128,
+            0, 0, 0, 0, 0, 0, 0, 0, 250, 128, 64, 255, 0, 0, 0, 0,
+        ])
+    }
+
     func run(_ clock: inout LoomFixedClock, frameHz: Double, seconds: Double) -> [Int] {
         var out: [Int] = []
         for _ in 0..<Int((seconds * frameHz).rounded()) { out.append(clock.advance(1 / frameHz)) }
