@@ -3,6 +3,7 @@ import LoomCompiler
 
 final class CodeMinimapView: NSView {
     static let defaultWidth: CGFloat = 68
+    private static let maximumLines = 2400
 
     weak var textView: LoomCodeTextView?
     weak var scrollView: NSScrollView?
@@ -67,8 +68,8 @@ final class CodeMinimapView: NSView {
         let text = tv.string
         let dark = isDark
         renderedDark = dark
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let maxLines = min(lines.count, 2400)
+        let lines = text.split(separator: "\n", maxSplits: Self.maximumLines, omittingEmptySubsequences: false)
+        let maxLines = min(lines.count, Self.maximumLines)
         renderedLines = max(1, maxLines)
         let rowStep = 3
         let height = max(1, maxLines * rowStep + 12)
