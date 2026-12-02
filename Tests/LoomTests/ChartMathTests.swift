@@ -227,6 +227,24 @@ final class ChartMathTests: XCTestCase {
         XCTAssertGreaterThan(skelMany, 308)
     }
 
+    func testDataCacheTracksNestedEditsAndEmptyInputs() {
+        let cache = ChartDataCache()
+        let x: Value = [0, 1]
+        var values: [Value] = [2, 4]
+        var series: [Value] = [.record(["values": .list(values), "title": "Original"])]
+        let first = cache.resolve(x: x, series: .list(series))
+
+        values[1] = 8
+        series[0] = .record(["values": .list(values), "title": "Edited"])
+        let edited = cache.resolve(x: x, series: .list(series))
+        XCTAssertEqual(first.series[0].values, [2, 4])
+        XCTAssertEqual(edited.series[0].values, [2, 8])
+        XCTAssertEqual(edited.series[0].name, "Edited")
+
+        cache.clear()
+        XCTAssertEqual(cache.resolve(x: .null, series: .null), ChartData.parse(x: .null, series: .null))
+    }
+
     func testDataCacheHitsOnSameStorageAndInvalidatesOnChange() {
         let cache = ChartDataCache()
         let xVal: Value = .list((0..<100).map { .double(Double($0)) })

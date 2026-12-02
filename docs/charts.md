@@ -170,7 +170,7 @@ Charts take columnar arrays rather than a record per point, so 10,000+ points st
 
 - A host publishes X coordinates (Unix seconds, or hours of the day) and one numeric list per series. Republishing the same arrays reuses their storage.
 - Up to 256 series. Non-finite samples are normalised, X coordinates are sorted together with their series values, and extreme finite coordinates are bounded before plotting. The legend reads only the series metadata.
-- Derived data is cached by the identity of the `x` and `series` storage, so range drags, hover scrubs and legend toggles do not re-extract the arrays.
+- Derived data is cached by the identity of the `x` and `series` storage, so a cache hit on a range drag, hover scrub or legend toggle checks the two retained inputs in constant time. Changing a series or its samples creates new array storage and invalidates the cached data.
 - A series of more than 256 points gets a min/max table over blocks of 64 samples when it loads, so a Y-range query scans block extremes plus the partial blocks at its ends.
 
 ## Rendering

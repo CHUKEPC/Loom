@@ -212,12 +212,7 @@ public struct ChartData: Equatable {
 public final class ChartDataCache {
     private var sourceX: Value = .null
     private var sourceSeries: Value = .null
-    private var xPtr: UInt = 0
-    private var xCount: Int = -1
-    private var seriesPtr: UInt = 0
-    private var seriesCount: Int = -1
-    private var seriesStamp: Int = 0
-    private var cached: ChartData = .empty
+    private var cached: ChartData?
 
     private let includeValues: Bool
 
@@ -230,64 +225,36 @@ public final class ChartDataCache {
     }
 
     package func resolve(x: Value, series: Value, sharing source: ChartDataCache?) -> ChartData {
-        let (xp, xc) = ChartDataCache.listIdentity(x)
-        let (sp, sc) = ChartDataCache.listIdentity(series)
-        let st = ChartDataCache.seriesIdentityHash(series, includeValues: includeValues)
-        if matches(xp, xc, sp, sc, st) {
+        if let cached, matches(x: x, series: series) {
             return cached
         }
-        if let source, source.includeValues == includeValues, source.matches(xp, xc, sp, sc, st) {
-            cached = source.cached
+        let data: ChartData
+        if let source, let shared = source.cached, source.includeValues == includeValues, source.matches(x: x, series: series) {
+            data = shared
         } else {
-            cached = ChartData.parse(x: x, series: series, includeValues: includeValues)
+            data = ChartData.parse(x: x, series: series, includeValues: includeValues)
         }
+        cached = data
         sourceX = x
         sourceSeries = series
-        xPtr = xp
-        xCount = xc
-        seriesPtr = sp
-        seriesCount = sc
-        seriesStamp = st
-        return cached
+        return data
     }
 
-    private func matches(_ xp: UInt, _ xc: Int, _ sp: UInt, _ sc: Int, _ stamp: Int) -> Bool {
-        xPtr == xp && xCount == xc && seriesPtr == sp && seriesCount == sc && seriesStamp == stamp
+    private func matches(x: Value, series: Value) -> Bool {
+        Self.sameInput(sourceX, x) && Self.sameInput(sourceSeries, series)
+    }
+
+    private static func sameInput(_ previous: Value, _ current: Value) -> Bool {
+        switch (previous, current) {
+        case let (.list(old), .list(new)): return LazyEdit.sameListStorage(old, new)
+        case (.list, _), (_, .list): return false
+        default: return true
+        }
     }
 
     public func clear() {
         sourceX = .null
         sourceSeries = .null
-        xPtr = 0
-        xCount = -1
-        seriesPtr = 0
-        seriesCount = -1
-        seriesStamp = 0
-        cached = .empty
-    }
-
-    private static func listIdentity(_ v: Value) -> (UInt, Int) {
-        guard case let .list(l) = v else { return (0, v == .null ? 0 : -1) }
-        let ptr: UInt = l.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress) }
-        return (ptr, l.count)
-    }
-
-    private static func seriesIdentityHash(_ v: Value, includeValues: Bool) -> Int {
-        guard case let .list(items) = v else { return 0 }
-        var hasher = Hasher()
-        hasher.combine(items.count)
-        for item in items.prefix(ChartData.seriesLimit) {
-            guard case let .record(rec) = item else { continue }
-            hasher.combine(rec["id"]?.asString ?? "")
-            hasher.combine(rec["name"]?.asString ?? "")
-            hasher.combine(rec["color"]?.asString ?? "")
-            hasher.combine(rec["darkColor"]?.asString ?? "")
-            if includeValues, let vals = rec["values"] {
-                let (vp, vc) = listIdentity(vals)
-                hasher.combine(vp)
-                hasher.combine(vc)
-            }
-        }
-        return hasher.finalize()
+        cached = nil
     }
 }
