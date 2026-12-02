@@ -19,12 +19,58 @@ public enum LoomJSON {
     }
 
     package static func encode(_ value: Value) -> String? {
+        if case let .list(items) = value, (32..<nodeLimit).contains(items.count), let size = flatScalarArraySize(items) {
+            guard size <= byteLimit else { return nil }
+            return encodeFlatScalars(items, size: size)
+        }
         var remaining = byteLimit
         var nodes = nodeLimit
         guard let object = object(value, depth: depthLimit, nodes: &nodes, remaining: &remaining),
               let data = try? JSONSerialization.data(withJSONObject: [object], options: [.sortedKeys]),
               data.count <= byteLimit + 2 else { return nil }
         return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+    }
+
+    private static func flatScalarArraySize(_ items: [Value]) -> Int? {
+        var size = items.count + 1
+        for item in items {
+            switch item {
+            case let .int(number): size += decimalSize(number)
+            case let .bool(flag): size += flag ? 4 : 5
+            case .null: size += 4
+            default: return nil
+            }
+        }
+        return size
+    }
+
+    private static func decimalSize(_ number: Int) -> Int {
+        var size = number < 0 ? 2 : 1
+        var magnitude = number.magnitude
+        while magnitude >= 10_000 {
+            magnitude /= 10_000
+            size += 4
+        }
+        if magnitude >= 1_000 { return size + 3 }
+        if magnitude >= 100 { return size + 2 }
+        if magnitude >= 10 { return size + 1 }
+        return size
+    }
+
+    private static func encodeFlatScalars(_ items: [Value], size: Int) -> String? {
+        var result = "["
+        result.reserveCapacity(size)
+        for (index, item) in items.enumerated() {
+            if index > 0 { result.append(",") }
+            switch item {
+            case let .int(number): result.append(String(number))
+            case let .bool(flag): result.append(flag ? "true" : "false")
+            case .null: result.append("null")
+            default: return nil
+            }
+        }
+        result.append("]")
+        return result
     }
 
     private static func object(_ value: Value, depth: Int, nodes: inout Int, remaining: inout Int) -> Any? {

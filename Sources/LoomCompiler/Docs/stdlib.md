@@ -82,6 +82,8 @@ optional fields may be absent or null, and extra fields fail the check. The
 result has type `Ticket?`. Use `value?.field` and `??` to supply fallbacks.
 Field chaining returns `nil` when its receiver is `nil`.
 
+`jsonEncode` can write flat arrays of integers, booleans and null directly. The output limit is 65,536 UTF-8 bytes and the value budget is 8,192 values, including the list.
+
 `dateParse(text)` returns `date?`. It accepts seconds with up to three fractional digits in the form
 `2026-11-24T12:00:00Z` or `2026-11-24T16:00:00+04:00`. A `date` carries a
 `seconds` field with the Unix timestamp. `dateFormat(date, zone?)` formats an
