@@ -610,17 +610,17 @@ final class Metal3D {
     """
 }
 
-private struct ModelBatchKey: Hashable {
-    let submesh: ObjectIdentifier
-    let texture: ObjectIdentifier?
-    let doubleSided: Bool
-}
-
 private struct ModelBatch {
     let submesh: ModelSubmesh3D
     let texture: ModelTexture3D?
-    let doubleSided: Bool
+    let material: ModelMaterial3D
+    var doubleSided: Bool { material.isDoubleSided }
     var start = 0
+    var count = 0
+}
+
+private struct ModelAssetDraw {
+    let batches: Range<Int>
     var count = 0
 }
 
@@ -647,9 +647,10 @@ final class SceneRenderer {
     var lastGPUMs: Double = 0
     private var visiblePrimitives: [Node3D] = []
     private var shadowFringe: [Node3D] = []
-    private var visibleModels: [Node3D] = []
+    private var visibleModels: [(node: Node3D, assetDraw: Int, instance: Int)] = []
     private var modelBatches: [ModelBatch] = []
-    private var modelBatchIndex: [ModelBatchKey: Int] = [:]
+    private var modelAssetDraws: [ModelAssetDraw] = []
+    private var modelAssetDrawIndex: [ObjectIdentifier: Int] = [:]
     static let uniformBytes = 512
     static let instanceStride = MemoryLayout<Instance3D>.stride
     static let boneStride = MemoryLayout<M4>.stride
@@ -763,7 +764,8 @@ final class SceneRenderer {
         shadowFringe.removeAll(keepingCapacity: true)
         visibleModels.removeAll(keepingCapacity: true)
         modelBatches.removeAll(keepingCapacity: true)
-        modelBatchIndex.removeAll(keepingCapacity: true)
+        modelAssetDraws.removeAll(keepingCapacity: true)
+        modelAssetDrawIndex.removeAll(keepingCapacity: true)
 
         var visible = 0, culled = 0, triangles = 0
         var fringeTriangles = 0
@@ -812,20 +814,25 @@ final class SceneRenderer {
                           asset.submeshes.count <= Self.maxModelInstances - totalModelInstances,
                           jointCount <= Self.maxBoneMatrices - totalBones else { culled += 1; continue }
                     triangles += t
-                    visibleModels.append(n)
                     totalModelInstances += asset.submeshes.count
                     totalBones += jointCount
-                    for sub in asset.submeshes {
-                        let mat = asset.material(at: sub.materialIndex)
-                        let tex = (mat.textureIndex >= 0 && mat.textureIndex < asset.textures.count) ? asset.textures[mat.textureIndex] : nil
-                        let key = ModelBatchKey(submesh: ObjectIdentifier(sub), texture: tex.map { ObjectIdentifier($0) }, doubleSided: mat.isDoubleSided)
-                        if let idx = modelBatchIndex[key] {
-                            modelBatches[idx].count += 1
-                        } else {
-                            modelBatchIndex[key] = modelBatches.count
-                            modelBatches.append(ModelBatch(submesh: sub, texture: tex, doubleSided: mat.isDoubleSided, start: 0, count: 1))
+                    let id = ObjectIdentifier(asset)
+                    let draw: Int
+                    if let index = modelAssetDrawIndex[id] {
+                        draw = index
+                    } else {
+                        draw = modelAssetDraws.count
+                        modelAssetDrawIndex[id] = draw
+                        let start = modelBatches.count
+                        for sub in asset.submeshes {
+                            let mat = asset.material(at: sub.materialIndex)
+                            let tex = asset.textures.indices.contains(mat.textureIndex) ? asset.textures[mat.textureIndex] : nil
+                            modelBatches.append(ModelBatch(submesh: sub, texture: tex, material: mat))
                         }
+                        modelAssetDraws.append(ModelAssetDraw(batches: start..<modelBatches.count))
                     }
+                    visibleModels.append((n, draw, modelAssetDraws[draw].count))
+                    modelAssetDraws[draw].count += 1
                 }
             }
         }
@@ -846,11 +853,12 @@ final class SceneRenderer {
             start += scene.batches[b].count
             scene.batches[b].count = 0
         }
-        let modelBatchCount = modelBatches.count
-        for b in 0..<modelBatchCount {
-            modelBatches[b].start = start
-            start += modelBatches[b].count
-            modelBatches[b].count = 0
+        for draw in modelAssetDraws {
+            for b in draw.batches {
+                modelBatches[b].start = start
+                modelBatches[b].count = draw.count
+                start += draw.count
+            }
         }
         let panelStart = start
 
@@ -880,7 +888,8 @@ final class SceneRenderer {
         let boneOut = boneBuffer?.contents().bindMemory(to: M4.self, capacity: max(1, boneCapacity))
         var boneCursor: UInt32 = 0
         var placedModels = 0
-        for n in visibleModels {
+        for entry in visibleModels {
+            let n = entry.node
             guard let asset = n.modelAsset else { continue }
             var nodeBoneOffset: UInt32 = 0
             var nodeBoneCount: UInt32 = 0
@@ -902,21 +911,18 @@ final class SceneRenderer {
                 }
                 boneCursor += UInt32(jc)
             }
-            for sub in asset.submeshes {
-                let mat = asset.material(at: sub.materialIndex)
-                let tex = (mat.textureIndex >= 0 && mat.textureIndex < asset.textures.count) ? asset.textures[mat.textureIndex] : nil
-                let key = ModelBatchKey(submesh: ObjectIdentifier(sub), texture: tex.map { ObjectIdentifier($0) }, doubleSided: mat.isDoubleSided)
-                guard let bIdx = modelBatchIndex[key] else { continue }
-                let k = modelBatches[bIdx].start + modelBatches[bIdx].count
-                modelBatches[bIdx].count += 1
+            for b in modelAssetDraws[entry.assetDraw].batches {
+                let batch = modelBatches[b]
+                let mat = batch.material
+                let k = batch.start + entry.instance
                 let matKind: UInt8 = n.hasMaterialOverride ? n.material : mat.materialKind
                 let rough: UInt8 = n.hasMaterialOverride ? n.roughness : mat.roughness
                 let metalVal: UInt8 = n.hasMaterialOverride ? n.metalness : mat.metalness
                 let tint = n.hasColorOverride ? Self.multiplyColor(mat.packedColor, n.color) : mat.packedColor
-                let hasTexFlag: UInt32 = tex != nil ? 16 : 0
+                let hasTexFlag: UInt32 = batch.texture != nil ? 16 : 0
                 let doubleSidedFlag: UInt32 = mat.isDoubleSided ? 32 : 0
                 let params = UInt32(matKind) | (n.castShadow ? 4 : 0) | (n.receiveShadow ? 8 : 0) | hasTexFlag | doubleSidedFlag | UInt32(rough) << 8 | UInt32(metalVal) << 16
-                let useBones = sub.isSkinned ? nodeBoneCount : 0
+                let useBones = batch.submesh.isSkinned ? nodeBoneCount : 0
                 out[k] = Instance3D(m: n.instance, color: tint, params: params, boneOffset: nodeBoneOffset, boneCount: useBones)
                 placedModels += 1
             }
