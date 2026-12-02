@@ -2163,14 +2163,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     public func element(id: String, within root: Element) -> Element? {
-        var found: Element?
-        func visit(_ e: Element) {
-            if found != nil { return }
-            if e.style.id == id { found = e; return }
-            for c in e.children where e.hostsChosenAlternative(c) { visit(c) }
+        func visit(_ element: Element) -> Element? {
+            if element.style.id == id { return element }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                if let found = visit(child) { return found }
+            }
+            return nil
         }
-        visit(root)
-        return found
+        return visit(root)
     }
 
     private func textInputElement(id: String) -> Element? {
