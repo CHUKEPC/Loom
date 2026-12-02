@@ -2046,25 +2046,32 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return order
     }
 
-    private func placedNatives(_ order: [ObjectIdentifier: Int], excluding: NSView? = nil) -> [(index: Int, view: NSView)] {
+    private func forEachPlacedNative(_ order: [ObjectIdentifier: Int], excluding: NSView? = nil, _ visit: (Int, NSView) -> Void) {
         var seen = Set<ObjectIdentifier>()
-        var placed: [(index: Int, view: NSView)] = []
-        for (id, n) in natives where n.view.superview === self && n.view !== excluding {
-            guard let index = order[id], seen.insert(ObjectIdentifier(n.view)).inserted else { continue }
-            placed.append((index, n.view))
+        for (id, native) in natives where native.view.superview === self && native.view !== excluding {
+            guard let index = order[id], seen.insert(ObjectIdentifier(native.view)).inserted else { continue }
+            visit(index, native.view)
         }
-        return placed.sorted { $0.index < $1.index }
     }
 
     private func paintNeighbour(_ index: Int, order: [ObjectIdentifier: Int], excluding: NSView) -> (NSView, Bool)? {
-        let placed = placedNatives(order, excluding: excluding)
-        if let after = placed.first(where: { $0.index > index }) { return (after.view, false) }
-        if let before = placed.last { return (before.view, true) }
-        return nil
+        var after: (index: Int, view: NSView)?
+        var before: (index: Int, view: NSView)?
+        forEachPlacedNative(order, excluding: excluding) { rank, view in
+            if rank > index {
+                if rank < (after?.index ?? Int.max) { after = (rank, view) }
+            } else if rank > (before?.index ?? -1) {
+                before = (rank, view)
+            }
+        }
+        if let after { return (after.view, false) }
+        return before.map { ($0.view, true) }
     }
 
     private func orderNatives(_ order: [ObjectIdentifier: Int]) {
-        let wanted = placedNatives(order)
+        var wanted: [(index: Int, view: NSView)] = []
+        forEachPlacedNative(order) { wanted.append(($0, $1)) }
+        wanted.sort { $0.index < $1.index }
         guard wanted.count > 1 else { return }
         let current = subviews
         let members = Set(wanted.map { ObjectIdentifier($0.view) })

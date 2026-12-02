@@ -192,6 +192,8 @@ final class LoomCompletionIndex {
     let hints: LoomCompletionHints
     private let docByName: [String: LoomDocEntry]
     private let functionDocs: [String: IndexedFunction]
+    private let browserEntriesLock = NSLock()
+    private var browserEntriesByFunction: [ObjectIdentifier: LoomDocEntry] = [:]
     let modifierDocs: [String: LoomDocEntry]
 
     static var cachedIndex: LoomCompletionIndex? {
@@ -577,6 +579,19 @@ final class LoomCompletionIndex {
         return out
     }
 
+    private func browserEntries(for functions: [IndexedFunction], trust: LoomTrust) -> [LoomDocEntry] {
+        browserEntriesLock.lock()
+        defer { browserEntriesLock.unlock() }
+        return functions.compactMap { function in
+            guard trust.allows(function.function.access) else { return nil }
+            let id = ObjectIdentifier(function)
+            if let cached = browserEntriesByFunction[id] { return cached }
+            let entry = function.entry
+            browserEntriesByFunction[id] = entry
+            return entry
+        }
+    }
+
     func browserSections(trust: LoomTrust, importedLibraries: Set<String>, documentEntries: [LoomDocEntry], moduleEntries: [LoomDocEntry], pluginExtensionPoints: [LoomDocEntry], query: String, filter: LoomBrowserFilter) -> [LoomBrowserSection] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         func matches(_ entry: LoomDocEntry) -> Bool {
@@ -628,26 +643,17 @@ final class LoomCompletionIndex {
                 if !lib.sortedGroupNames.isEmpty {
                     for gName in lib.sortedGroupNames {
                         guard let group = lib.groups[gName], trust.allows(group.minAccess) else { continue }
-                        let items = group.functions
-                            .filter { trust.allows($0.function.access) }
-                            .map(\.entry)
-                            .filter(matches)
+                        let items = browserEntries(for: group.functions, trust: trust).filter(matches)
                         if !items.isEmpty {
                             sections.append(LoomBrowserSection(title: "\(lib.library.name) · \(gName)", libraryName: lib.library.name, imported: isImported, items: items))
                         }
                     }
-                    let directItems = lib.directFunctions
-                        .filter { trust.allows($0.function.access) }
-                        .map(\.entry)
-                        .filter(matches)
+                    let directItems = browserEntries(for: lib.directFunctions, trust: trust).filter(matches)
                     if !directItems.isEmpty {
                         sections.append(LoomBrowserSection(title: lib.library.name, libraryName: lib.library.name, imported: isImported, items: directItems))
                     }
                 } else {
-                    let items = lib.functions
-                        .filter { trust.allows($0.function.access) }
-                        .map(\.entry)
-                        .filter(matches)
+                    let items = browserEntries(for: lib.functions, trust: trust).filter(matches)
                     if !items.isEmpty {
                         sections.append(LoomBrowserSection(title: lib.library.name, libraryName: lib.library.name, imported: isImported, items: items))
                     }

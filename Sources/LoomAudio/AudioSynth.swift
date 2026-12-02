@@ -40,7 +40,8 @@ public enum LoomAudioSynth {
             return square(notes[i], t) * env(t - Double(i) * 0.12, 0.002, 0.12) * 0.25
         })
         case "engine": return .mono(name: full, samples: tone(seconds: 2) { t in
-            (bandLimitedSaw(55, t) * 0.5 + bandLimitedSaw(110, t) * 0.25 + sine(27.5, t) * 0.3) * 0.45
+            let (low, high) = octaveSawPair(55, t)
+            return (low * 0.5 + high * 0.25 + sine(27.5, t) * 0.3) * 0.45
         })
         case "hum": return .mono(name: full, samples: tone(seconds: 2) { t in
             (sine(110, t) + sine(165, t) * 0.5 + sine(220.5, t) * 0.25) * 0.22 * (0.8 + 0.2 * sine(0.5, t))
@@ -79,14 +80,24 @@ public enum LoomAudioSynth {
 
     static func square(_ f: Double, _ t: Double) -> Double { (t * f).truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : -1 }
 
-    private static func bandLimitedSaw(_ frequency: Double, _ time: Double) -> Double {
+    private static func octaveSawPair(_ frequency: Double, _ time: Double) -> (Double, Double) {
         let phase = 2 * Double.pi * frequency * time
-        var sample = 0.0
-        for harmonic in 1...8 {
+        var low = 0.0, high = 0.0
+        for harmonic in 1...4 {
             let order = Double(harmonic)
-            sample += sin(phase * order) / order
+            let odd = 2 * order - 1, even = 2 * order
+            let shared = sin(phase * even)
+            low += sin(phase * odd) / odd
+            low += shared / even
+            high += shared / order
         }
-        return -2 / .pi * sample
+        let octave = 2 * phase
+        for harmonic in 5...8 {
+            let order = Double(harmonic)
+            high += sin(octave * order) / order
+        }
+        let gain = -2 / Double.pi
+        return (gain * low, gain * high)
     }
 
     static func triangle(_ f: Double, _ t: Double) -> Double { 1 - 4 * abs((t * f).truncatingRemainder(dividingBy: 1) - 0.5) }

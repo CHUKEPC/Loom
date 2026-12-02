@@ -93,6 +93,33 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testSortByFieldKeepsTiesStableAndUsesTheRequestedField() throws {
+        let document = try compile("""
+        state result = []
+        on sortRows(rows, key) { result = sort(rows, key) }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let rows: [Value] = [
+            .record(["rank": 2, "name": "B"]),
+            .record(["rank": 1, "name": "C"]),
+            .record(["rank": 2, "name": "A"])
+        ]
+        XCTAssertTrue(runtime.handle("sortRows", [.list(rows), "rank"]))
+        XCTAssertEqual(runtime.value(of: "result"), .list([rows[1], rows[0], rows[2]]))
+        XCTAssertTrue(runtime.handle("sortRows", [.list(rows), "name"]))
+        XCTAssertEqual(runtime.value(of: "result"), .list([rows[2], rows[0], rows[1]]))
+
+        XCTAssertTrue(runtime.handle("sortRows", [[[2, 3], [1]], "count"]))
+        XCTAssertEqual(runtime.value(of: "result"), [[1], [2, 3]])
+
+        let names: [Value] = ["b", ["upper": "A", "lower": "a"], "A", "a", "B"]
+        for field in ["upper", "lower"] {
+            XCTAssertTrue(runtime.handle("sortRows", [.list(names), .string(field)]))
+            XCTAssertEqual(runtime.value(of: "result"), .list([names[1], names[2], names[3], names[0], names[4]]))
+        }
+    }
+
     func testTypedRecordsAndEnumCases() throws {
         let document = try compile("""
         type Message { id: string, text: string, date: int? }
@@ -129,6 +156,35 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "regex"), .bool(true))
         XCTAssertEqual(runtime.value(of: "bounded"), .bool(false))
         XCTAssertEqual(runtime.value(of: "rejected"), .null)
+    }
+
+    func testRecordLambdasKeepKeyOrderAndEntryValues() throws {
+        let document = try compile("""
+        state firstMatch = nil
+        state firstIndex = -1
+        state names = []
+        state ranked = []
+        on process(rows, value) {
+            firstMatch = find(rows, entry => entry.value == value)
+            firstIndex = findIndex(rows, entry => entry.value == value)
+            names = map(rows, entry => entry.key)
+            ranked = sortBy(rows, entry => entry.value)
+        }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let rows: Value = ["delta": 1, "beta": 2, "alpha": 2]
+        let alpha: Value = ["key": "alpha", "value": 2]
+        let beta: Value = ["key": "beta", "value": 2]
+        let delta: Value = ["key": "delta", "value": 1]
+        XCTAssertTrue(runtime.handle("process", [rows, 2]))
+        XCTAssertEqual(runtime.value(of: "firstMatch"), alpha)
+        XCTAssertEqual(runtime.value(of: "firstIndex"), .int(0))
+        XCTAssertEqual(runtime.value(of: "names"), ["alpha", "beta", "delta"])
+        XCTAssertEqual(runtime.value(of: "ranked"), .list([delta, alpha, beta]))
+        XCTAssertTrue(runtime.handle("process", [rows, 0]))
+        XCTAssertEqual(runtime.value(of: "firstMatch"), .null)
+        XCTAssertEqual(runtime.value(of: "firstIndex"), .int(-1))
     }
 
     private final class ManualTimers {
@@ -282,6 +338,31 @@ final class LanguageFeaturesTests: XCTestCase {
                 XCTAssertTrue(String(describing: error).contains(diagnostic), String(describing: error))
             }
         }
+    }
+
+    func testRecordSpreadReplacesExistingFieldsAndPreservesShapeRules() throws {
+        let document = try compile("""
+        state output = ["done": false]
+        on update(base, patch) { output = { ...base, ...patch } }
+        Text(output)
+        """)
+        let runtime = LoomRuntime(document: document)
+        let base: Value = ["done": false, "label": "sample"]
+        let replacement: Value = ["done": true, "label": "replacement"]
+        let cases: [(Value, Value)] = [
+            (["done": true], ["done": true, "label": "sample"]),
+            (["done": .null], ["done": .null, "label": "sample"]),
+            (replacement, replacement),
+            (["rank": 1], ["done": false, "label": "sample", "rank": 1]),
+            (.null, base),
+        ]
+        for (patch, expected) in cases {
+            XCTAssertTrue(runtime.handle("update", [base, patch]))
+            XCTAssertEqual(runtime.value(of: "output"), expected)
+        }
+        let full = Value.record(Dictionary(uniqueKeysWithValues: (0..<256).map { ("item\($0)", .int($0)) }))
+        XCTAssertTrue(runtime.handle("update", [full, ["extra": 1]]))
+        XCTAssertEqual(runtime.value(of: "output"), .null)
     }
 
     func testTypedAssignmentsAndLambdaFields() throws {

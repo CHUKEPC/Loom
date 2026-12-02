@@ -790,12 +790,33 @@ public enum VM {
         return stack.count > bottom ? stack[stack.count - 1] : .null
     }
 
+    private enum EachItems {
+        case list([Value])
+        case record(LoomRecord)
+
+        var count: Int {
+            switch self {
+            case let .list(values): return values.count
+            case let .record(entries): return entries.count
+            }
+        }
+
+        subscript(index: Int) -> Value {
+            switch self {
+            case let .list(values): return values[index]
+            case let .record(entries): return VM.entryShape.make(.string(entries.shape.keys[index]), entries.values[index])
+            }
+        }
+    }
+
     static func each(_ op: EachOp, _ source: Value, _ initial: Value, _ body: Expr, _ base: Int, _ slots: [Value], _ locals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value? {
-        let items: [Value]
+        let items: EachItems
         switch source {
-        case let .list(l): items = l
-        case let .record(r): items = r.map { VM.entryShape.make(.string($0.key), $0.value) }
-        default: items = []
+        case let .list(values): items = .list(values)
+        case let .record(entries) where op == .sortBy:
+            items = .list(entries.map { VM.entryShape.make(.string($0.key), $0.value) })
+        case let .record(entries): items = .record(entries)
+        default: items = .list([])
         }
         let frame = stack.count
         defer { stack.trim(to: frame) }
@@ -817,7 +838,8 @@ public enum VM {
         var hits = 0
         var keyed: [(Value, Int)] = []
         var grouped: [String: [Value]] = [:]
-        for (i, item) in items.enumerated() {
+        for i in 0..<items.count {
+            let item = items[i]
             stack.set(x, item)
             stack.set(x + 1, .int(i))
             let r = run(body, slots, view, env, program, depth + 1, &steps, &stack)
@@ -1204,12 +1226,14 @@ public enum VM {
             return .int(total)
         case .sort:
             guard let l = a0.asList else { return .null }
-            let field = args.count > 1 ? LoomFieldSite.make(a1.text) : nil
-            return .list(l.sorted { x, y in
-                let a = field.map { VM.field(x, $0) } ?? x
-                let b = field.map { VM.field(y, $0) } ?? y
-                return (compare(a, b) ?? 0) < 0
-            })
+            guard args.count > 1 else { return .list(l.sorted { (compare($0, $1) ?? 0) < 0 }) }
+            let site = LoomFieldSite.make(a1.text)
+            if (site.name == "upper" || site.name == "lower"), l.contains(where: { $0.asString != nil }) {
+                return .list(l.sorted { (compare(field($0, site), field($1, site)) ?? 0) < 0 })
+            }
+            let keys = l.map { field($0, site) }
+            let order = l.indices.sorted { (compare(keys[$0], keys[$1]) ?? 0) < 0 }
+            return .list(order.map { l[$0] })
         case .reverse:
             if case let .string(s) = a0 { return string(String(s.reversed())) }
             return .list((a0.asList ?? []).reversed())

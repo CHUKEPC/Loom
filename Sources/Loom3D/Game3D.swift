@@ -148,10 +148,11 @@ extension LoomScenePlugin {
     }
 
     func navMesh() -> LoomNavMesh? {
+        let nodes = scene.navigationNodes()
         var hasher = Hasher()
         var count = 0
         let box = MeshLibrary.primitive("box"), plane = MeshLibrary.primitive("plane")
-        for n in scene.nodes where n.navmesh && n.hasBounds {
+        for n in nodes where n.hasBounds {
             count += 1
             withUnsafeBytes(of: n.instance) { hasher.combine(bytes: $0) }
         }
@@ -164,7 +165,7 @@ extension LoomScenePlugin {
         }
         if let nav = game.nav, signature == game.navSignature { return nav }
         game.navPolygons.removeAll(keepingCapacity: true)
-        for n in scene.nodes where n.navmesh && n.hasBounds && game.navPolygons.count < LoomNavMesh.maxPolygons {
+        for n in nodes where n.hasBounds && game.navPolygons.count < LoomNavMesh.maxPolygons {
             let corners: [F3]
             if n.mesh === box || n.mesh === plane {
                 let y: Float = n.mesh === box ? 0.5 : 0

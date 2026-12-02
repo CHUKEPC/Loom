@@ -86,6 +86,32 @@ final class AudioPayloadTests: XCTestCase {
         XCTAssertEqual(clip.frames, 480)
     }
 
+    func testEngineLoopMatchesIndependentOctaveSaws() throws {
+        func saw(_ frequency: Double, at time: Double) -> Double {
+            let phase = 2 * Double.pi * frequency * time
+            var value = 0.0
+            for harmonic in 1...8 {
+                let order = Double(harmonic)
+                value += sin(phase * order) / order
+            }
+            return -2 / Double.pi * value
+        }
+
+        let clip = try XCTUnwrap(LoomAudioSynth.make("builtin:engine"))
+        XCTAssertEqual(clip.channels, 1)
+        XCTAssertEqual(clip.frames, 96_000)
+        let samples = try XCTUnwrap(clip.buffer.floatChannelData)[0]
+        let mismatch = (0..<clip.frames).first { frame in
+            let time = Double(frame) / 48_000
+            let low = saw(55, at: time)
+            let high = saw(110, at: time)
+            let rumble = sin(2 * Double.pi * 27.5 * time)
+            let expected = Float((low * 0.5 + high * 0.25 + rumble * 0.3) * 0.45)
+            return samples[frame].bitPattern != expected.bitPattern
+        }
+        XCTAssertNil(mismatch)
+    }
+
     func testClipCopiesPlanarSamplesWithoutChangingBits() throws {
         func samples(_ buffer: AVAudioPCMBuffer, channel: Int) -> [UInt32] {
             let data = buffer.floatChannelData![channel]

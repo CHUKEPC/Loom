@@ -30,16 +30,40 @@ public struct LoomPixelArt: Equatable {
             guard p.key != ".", !p.key.isWhitespace, index[p.key] == nil else { throw LoomPixelArtError("pixels palette keys are distinct single characters other than \".\" and space") }
             index[p.key] = UInt8(i + 1)
         }
+        let count = width * height
+        let colors = [0] + palette.map(\.rgba)
+        if let cells = asciiCells(data, index: index, count: count) {
+            return LoomPixelArt(width: width, height: height, palette: colors, indices: cells)
+        }
         var cells: [UInt8] = []
-        cells.reserveCapacity(width * height)
+        cells.reserveCapacity(count)
         for ch in data where !ch.isWhitespace {
-            guard cells.count < width * height else { throw LoomPixelArtError("pixels data has more than \(width * height) pixels") }
+            guard cells.count < count else { throw LoomPixelArtError("pixels data has more than \(width * height) pixels") }
             if ch == "." { cells.append(0); continue }
             guard let i = index[ch] else { throw LoomPixelArtError("pixels data uses \"\(ch)\", which is not in the palette") }
             cells.append(i)
         }
-        guard cells.count == width * height else { throw LoomPixelArtError("pixels data has \(cells.count) pixels, size [\(width), \(height)] needs \(width * height)") }
-        return LoomPixelArt(width: width, height: height, palette: [0] + palette.map(\.rgba), indices: cells)
+        guard cells.count == count else { throw LoomPixelArtError("pixels data has \(cells.count) pixels, size [\(width), \(height)] needs \(width * height)") }
+        return LoomPixelArt(width: width, height: height, palette: colors, indices: cells)
+    }
+
+    private static func asciiCells(_ data: String, index: [Character: UInt8], count: Int) -> [UInt8]? {
+        var table = [UInt8](repeating: .max, count: 128)
+        table[Int(UInt8(ascii: "."))] = 0
+        for (key, color) in index {
+            guard let byte = key.asciiValue else { return nil }
+            table[Int(byte)] = color
+        }
+        var cells: [UInt8] = []
+        cells.reserveCapacity(count)
+        for byte in data.utf8 {
+            if byte == 32 || (9...13).contains(byte) { continue }
+            guard byte < 128, cells.count < count else { return nil }
+            let color = table[Int(byte)]
+            guard color != .max else { return nil }
+            cells.append(color)
+        }
+        return cells.count == count ? cells : nil
     }
 
     public static func color(_ text: String) -> UInt32? {

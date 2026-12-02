@@ -37,6 +37,12 @@ enum M3D {
 
     @inline(__always)
     static func trs(_ t: F3, _ degrees: F3, _ s: F3) -> M4 {
+        if (degrees.x.bitPattern | degrees.y.bitPattern | degrees.z.bitPattern) == 0 {
+            let c0 = F3(1, 0, -0.0) * s.x
+            let c1 = F3(0, 1, 0) * s.y
+            let c2 = F3(0, 0, 1) * s.z
+            return M4(columns: (F4(c0, 0), F4(c1, 0), F4(c2, 0), F4(t, 1)))
+        }
         let r = degrees * (Float.pi / 180)
         let cx = cos(r.x), sx = sin(r.x), cy = cos(r.y), sy = sin(r.y), cz = cos(r.z), sz = sin(r.z)
         let c0 = F3(cy * cz, cy * sz, -sy)

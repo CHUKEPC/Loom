@@ -137,8 +137,9 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         guard prefix < before.count || prefix < after.count else { return [] }
         var suffix = 0
         while suffix < before.count - prefix, suffix < after.count - prefix, before[before.count - 1 - suffix] == after[after.count - 1 - suffix] { suffix += 1 }
-        let last = max(prefix + 1, after.count - suffix)
-        return Set((prefix + 1)...min(last, max(after.count, 1)))
+        let first = min(prefix + 1, after.count)
+        let last = max(first, after.count - suffix)
+        return Set(first...last)
     }
 
     public func insert(_ template: String, importing library: String? = nil) {
@@ -408,9 +409,9 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         let replacement = text.substring(with: edited)
         let range = NSRange(location: start, length: end + delta - start)
         let changedLine = text.substring(with: range)
-        guard !replacement.utf16.contains(10), !changedLine.contains("\\\n") else { return false }
+        guard !changedLine.contains("\\\n"),
+              codeView.lineIndex.applyEdit(range: oldRange, replacement: replacement, newLength: storage.length) else { return false }
         pendingJSONEdit = .none
-        codeView.lineIndex.applyEdit(range: oldRange, replacement: replacement, newLength: storage.length)
         applyHighlight(Self.classifyJSON(changedLine), within: range, storage: storage)
         return true
     }
