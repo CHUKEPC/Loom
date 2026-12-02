@@ -51,6 +51,21 @@ extension VM {
         case .split:
             guard let text = first.asString, let separator = second.asString, !separator.isEmpty,
                   text.utf8.count <= stringLimit, separator.utf8.count <= stringLimit else { return .null }
+            if separator.utf8.count == 1, let delimiter = separator.utf8.first {
+                var input = text
+                return input.withUTF8 { bytes in
+                    var parts: [Value] = []
+                    var start = 0
+                    for index in bytes.indices where bytes[index] == delimiter {
+                        guard parts.count < collectionLimit - 1 else { return .null }
+                        parts.append(.string(String(decoding: bytes[start..<index], as: UTF8.self)))
+                        start = index + 1
+                    }
+                    if start == 0 { return .list([first]) }
+                    parts.append(.string(String(decoding: bytes[start...], as: UTF8.self)))
+                    return .list(parts)
+                }
+            }
             var parts: [Value] = []
             var start = text.startIndex
             while let match = text.range(of: separator, options: .literal, range: start..<text.endIndex) {
