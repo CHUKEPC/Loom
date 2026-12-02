@@ -111,6 +111,19 @@ final class SyntaxAPITests: XCTestCase {
         XCTAssertEqual(LoomSyntax.stateSlots("state\n1invalid\nlet recovered = 1"), ["recovered"])
     }
 
+    func testDiagnosticRangesMatchCompilerLocationsAcrossLineEndings() throws {
+        let lines = ["VStack {", #"  Text("👩🏽‍💻")"#, "  Text(unknownValue)", "}"]
+        let sources = [lines.joined(separator: "\n"), lines.joined(separator: "\r\n"),
+                       lines[0] + "\n" + lines[1] + "\r\n" + lines[2] + "\n" + lines[3]]
+        for source in sources {
+            let diagnostic = try XCTUnwrap(LoomSyntax.diagnose(source, prelude: nil, trust: .user))
+            XCTAssertEqual(diagnostic.line, 3)
+            XCTAssertEqual(diagnostic.column, 8)
+            XCTAssertEqual(diagnostic.range, (source as NSString).range(of: "unknownValue"))
+        }
+        XCTAssertEqual(LoomSyntax.range("one\r\ntwo", line: 1, column: 99), NSRange(location: 3, length: 1))
+    }
+
     func testRangeComputesUTF16OffsetsAndWordLength() {
         let source = "VStack {\n  Text(\"😀\", value123)\n}"
         XCTAssertEqual(LoomSyntax.range(source, line: 0, column: 1), NSRange(location: 0, length: 0))
