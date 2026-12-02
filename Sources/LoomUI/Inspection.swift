@@ -7,13 +7,20 @@ extension LoomView {
     }
 
     public func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
+        guard limit > 0 else { return [] }
         var out: [Element] = []
-        func visit(_ e: Element) {
-            guard out.count < limit, !e.style.hidden else { return }
-            if match(e) { out.append(e) }
-            for c in e.children where e.hostsChosenAlternative(c) { visit(c) }
+        func visit(_ element: Element) -> Bool {
+            guard !element.style.hidden else { return false }
+            if match(element) {
+                out.append(element)
+                if out.count == limit { return true }
+            }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                if visit(child) { return true }
+            }
+            return false
         }
-        visit(runtime.root)
+        _ = visit(runtime.root)
         return out
     }
 
