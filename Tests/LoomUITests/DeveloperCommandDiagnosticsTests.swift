@@ -44,6 +44,36 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertFalse(result.message.contains("a.screen.mock.json:"))
     }
 
+    func testCheckReportsOnlyLiteralLocalizationReferencesInSourceOrder() throws {
+        let folder = try workspace()
+        try write("values.plist", "<plist version=\"1.0\"><dict><key>Known</key><string>Known value</string></dict></plist>", to: folder)
+        try write("localized.loom", #"""
+        state suffix = "Value"
+        VStack {
+            Text(l10n("Known"))
+            Text(tr("Missing.First"))
+            Text(l10n("Dynamic.\(suffix)"))
+            Text(l10n("Missing.Second", suffix))
+        }
+        """#, to: folder)
+        let profile = LoomHostProfile.current
+        var tooling = profile.tooling
+        tooling.stringsPath = "values.plist"
+        LoomHostProfile.current = profile.with(tooling: tooling)
+        defer { LoomHostProfile.current = profile }
+
+        let command = LoomDeveloperCommand(currentDirectory: folder)
+        let result = command.run(["check", "localized.loom", "--repo", "."])
+        XCTAssertFalse(result.ok)
+        let localizationIssues = (result.payload["issues"] as? [[String: Any]] ?? []).filter {
+            ($0["message"] as? String)?.hasPrefix("unknown localization key") == true
+        }
+        XCTAssertEqual(localizationIssues.compactMap { $0["line"] as? Int }, [4, 6])
+        XCTAssertEqual(localizationIssues.compactMap { $0["message"] as? String }, [
+            "unknown localization key Missing.First", "unknown localization key Missing.Second"
+        ])
+    }
+
     func testATestRunNamesTheScreenThatDoesNotCompile() throws {
         let folder = try brokenScreen()
         let report = try LoomDeveloperTools().test(folder.appendingPathComponent("a.screen.loom"))

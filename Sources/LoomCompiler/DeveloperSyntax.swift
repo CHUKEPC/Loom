@@ -246,7 +246,10 @@ public struct LoomFixtureExpression {
 public enum LoomSourceIndex {
     public static func scan(_ source: String) throws -> (strings: [(key: String, line: Int)], imports: [String]) {
         var lexer = Lexer(source)
-        let tokens = try lexer.tokens()
+        return scan(try lexer.tokens())
+    }
+
+    static func scan(_ tokens: [Token]) -> (strings: [(key: String, line: Int)], imports: [String]) {
         var strings: [(String, Int)] = []
         var imports: [String] = []
         for i in tokens.indices {

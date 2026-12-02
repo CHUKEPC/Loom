@@ -378,18 +378,16 @@ public struct LoomDeveloperCommand {
                     }
                 } else {
                     previousScreen = nil
-                    let doc = try tools.compile(file) { warning in
+                    func checkLocalization(_ references: [(key: String, line: Int)]) {
+                        for reference in references where tools.strings[reference.key] == nil {
+                            issues.append(CheckIssue(file: file.path, line: reference.line, severity: "error", message: "unknown localization key \(reference.key)"))
+                        }
+                    }
+                    let doc = try tools.compile(file, localizationReferences: tools.strings.isEmpty ? nil : checkLocalization) { warning in
                         issues.append(CheckIssue(file: warning.file ?? file.path, line: warning.line, column: warning.column, severity: warning.strict ? "error" : "warning", message: warning.message))
                     }
                     previousScreen = (file.standardizedFileURL, doc)
                     nodes += doc.nodes.count
-                    if !tools.strings.isEmpty {
-                        let source = try String(contentsOf: file, encoding: .utf8)
-                        let index = try LoomSourceIndex.scan(source)
-                        for reference in index.strings where tools.strings[reference.key] == nil {
-                            issues.append(CheckIssue(file: file.path, line: reference.line, severity: "error", message: "unknown localization key \(reference.key)"))
-                        }
-                    }
                 }
                 checked += 1
             } catch let error as CompileError {
