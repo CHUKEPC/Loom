@@ -173,13 +173,14 @@ extension Array where Element == Value {
 public struct SlotSet: Hashable {
     public private(set) var bits: UInt64
     public private(set) var overflow: [UInt64]
+    private var firstOverflowWord = Int.max
 
     public init() { bits = 0; overflow = [] }
     public init(_ slot: Int) { self.init(); insert(slot) }
 
     public static let empty = SlotSet()
 
-    public var isEmpty: Bool { bits == 0 && overflow.allSatisfy { $0 == 0 } }
+    public var isEmpty: Bool { bits == 0 && overflow.isEmpty }
 
     public mutating func insert(_ slot: Int) {
         guard slot >= 0 else { return }
@@ -190,6 +191,7 @@ public struct SlotSet: Hashable {
         let word = slot / 64 - 1
         while overflow.count <= word { overflow.append(0) }
         overflow[word] |= 1 << UInt64(slot % 64)
+        firstOverflowWord = min(firstOverflowWord, word)
     }
 
     public func contains(_ slot: Int) -> Bool {
@@ -203,15 +205,18 @@ public struct SlotSet: Hashable {
         bits |= other.bits
         if !other.overflow.isEmpty {
             while overflow.count < other.overflow.count { overflow.append(0) }
-            for i in 0..<other.overflow.count { overflow[i] |= other.overflow[i] }
+            firstOverflowWord = min(firstOverflowWord, other.firstOverflowWord)
+            for i in other.firstOverflowWord..<other.overflow.count { overflow[i] |= other.overflow[i] }
         }
     }
 
     @inline(__always)
     public func intersects(_ other: SlotSet) -> Bool {
         if bits & other.bits != 0 { return true }
-        if overflow.isEmpty || other.overflow.isEmpty { return false }
-        for i in 0..<min(overflow.count, other.overflow.count) where overflow[i] & other.overflow[i] != 0 { return true }
+        let start = max(firstOverflowWord, other.firstOverflowWord)
+        let end = min(overflow.count, other.overflow.count)
+        guard start < end else { return false }
+        for i in start..<end where overflow[i] & other.overflow[i] != 0 { return true }
         return false
     }
 
@@ -220,8 +225,8 @@ public struct SlotSet: Hashable {
         let word = slot < 64 ? -1 : slot / 64 - 1
         let bit: UInt64 = 1 << UInt64(slot % 64)
         guard bits == (word < 0 ? bit : 0) else { return false }
-        for i in 0..<overflow.count where overflow[i] != (i == word ? bit : 0) { return false }
-        return word < 0 || word < overflow.count
+        if word < 0 { return overflow.isEmpty }
+        return firstOverflowWord == word && overflow.count == word + 1 && overflow[word] == bit
     }
 
     public var slots: [Int] {
