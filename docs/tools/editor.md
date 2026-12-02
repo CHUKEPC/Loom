@@ -75,6 +75,8 @@ A host opens the editor with a configuration, and its `trust` decides what the p
 - **Library Browser.** Click **Library** in the top bar (or press ⌘⇧L) to toggle a searchable, filterable sidebar (`All`, `Libs`, `Prelude`, `Stdlib`, `Views`, `Mods`) listing every symbol available at the document's trust level, grouped by library/feature with `imported` badges, full documentation, and an **Insert** button (automatically adding `import <lib>` when needed).
 - **Editing keys.** Auto-pairs for `() [] {} ""`; Return between braces opens a block; a typed closer dedents; ⌘/ comments lines, ⌃I formats, ⌘⇧L toggles the Library Browser, ⌘F finds; undo.
 
+The embedded `LoomCodeEditorView` refreshes JSON syntax colors for the edited line when line boundaries and string escapes allow it. Edits that can affect other lines use a full highlight.
+
 ## Preview
 
 - **Updates.** It recompiles 120 ms after the last keystroke and keeps state across edits. The status bar shows compile and render time, node count, binary size and layer count.
