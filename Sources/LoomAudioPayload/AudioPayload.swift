@@ -135,12 +135,30 @@ public struct LoomAudioPayload: Equatable {
 
     public static func decode(_ data: Data, limits: LoomAudioLimits) throws -> LoomAudioPayload {
         let header = try readHeader(data, limits: limits)
-        let samples = LoomWireBytes.floats(data, in: header.samples)
-        let limit = maxAmplitude.bitPattern
-        guard samples.reduce(UInt32(0), { max($0, $1.bitPattern & 0x7fff_ffff) }) <= limit else {
-            throw LoomAudioPayloadError.badSamples
-        }
+        let (samples, peakBits) = readSamples(data, in: header.samples)
+        guard peakBits <= maxAmplitude.bitPattern else { throw LoomAudioPayloadError.badSamples }
         return LoomAudioPayload(sampleRate: header.rate, channels: header.channels, frames: header.frames, samples: samples)
+    }
+
+    private static func readSamples(_ data: Data, in range: Range<Int>) -> ([Float], UInt32) {
+        #if compiler(>=6.4)
+        if #available(macOS 10.14.4, *) {
+            let start = range.lowerBound - data.startIndex
+            let bytes = data.span.extracting(start..<(start + range.count))
+            let count = bytes.count / 4
+            var peakBits: UInt32 = 0
+            let samples = [Float](capacity: count) { output in
+                for index in 0..<count {
+                    let bits = LoomWireBytes.u32(bytes, at: index &* 4)
+                    peakBits = max(peakBits, bits & 0x7fff_ffff)
+                    output.append(Float(bitPattern: bits))
+                }
+            }
+            return (samples, peakBits)
+        }
+        #endif
+        let samples = LoomWireBytes.floats(data, in: range)
+        return (samples, samples.reduce(UInt32(0)) { max($0, $1.bitPattern & 0x7fff_ffff) })
     }
 
     public static func validateEncoded(_ data: Data, limits: LoomAudioLimits) throws {

@@ -1,5 +1,5 @@
 import XCTest
-import LoomAudio
+@testable import LoomAudio
 import LoomAudioPayload
 
 final class AudioPayloadTests: XCTestCase {
@@ -147,11 +147,19 @@ final class AudioPayloadTests: XCTestCase {
     }
 
     func testRejectsNonFiniteAndHotSamples() {
-        for bad: Float in [.nan, .infinity, -.infinity, 5, -100] {
-            var p = sine(100).samples
-            p[50] = bad
-            let data = LoomAudioPayload(sampleRate: 48000, channels: 1, frames: 100, samples: p).encoded()
-            XCTAssertThrowsError(try LoomAudioPayload.decode(data, limits: .standard)) { XCTAssertEqual($0 as? LoomAudioPayloadError, .badSamples) }
+        let limit = LoomAudioPayload.maxAmplitude
+        let validSamples: [Float] = [limit, 0, -limit]
+        for bad: Float in [.nan, .infinity, -.infinity, limit.nextUp, -limit.nextUp, 5, -100] {
+            for index in [0, validSamples.count - 1] {
+                var samples = validSamples
+                samples[index] = bad
+                let payload = LoomAudioPayload(sampleRate: 48000, channels: 1, frames: samples.count, samples: samples)
+                let data = Data([1]) + payload.encoded() + Data([2])
+                let slice = data[1..<(data.count - 1)]
+                XCTAssertThrowsError(try LoomAudioPayload.decode(slice, limits: .standard)) {
+                    XCTAssertEqual($0 as? LoomAudioPayloadError, .badSamples)
+                }
+            }
         }
     }
 
