@@ -328,6 +328,26 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(Double(p.game.cameraShown.x), 900, accuracy: 0.6)
     }
 
+    func testTileEditsRefreshAlreadyComputedPaths() throws {
+        let source = GameCoreTests.art + #"""
+        import p2d
+        tilemap corridor(tileset: "tiles", tile: 8, legend: ["#": 0], collision: ["#": .solid], data: "...")
+        Physics(bounds: false) {
+            Tilemap("corridor")
+        }.frame(width: 24, height: 8)
+        """#
+        let (v, p) = try view(source)
+        let args: [Value] = [.int(4), .int(4), .int(20), .int(4)]
+        let original = p.query("p2d.path", args)
+        XCTAssertNotNil(original.asList)
+        p.perform("p2d.setTile", [.int(12), .int(4), .int(1)])
+        XCTAssertEqual(p.query("p2d.tile", [.int(12), .int(4)]), .int(1))
+        XCTAssertEqual(p.query("p2d.path", args), .null)
+        p.perform("p2d.setTile", [.int(12), .int(4), .int(0)])
+        XCTAssertEqual(p.query("p2d.path", args), original)
+        withExtendedLifetime(v) {}
+    }
+
     func testPathOnTilemapAvoidsSolidTiles() throws {
         let (_, p) = try view(platformerSource())
         let path = p.query("p2d.path", [.double(4), .double(4), .double(316), .double(52)]).asList ?? []
