@@ -54,7 +54,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
     private var settingText = false
 
     public override init(frame frameRect: NSRect) {
-        if #available(macOS 12.0, *) {
+        if #available(macOS 13.0, *) {
             codeView = LoomCodeTextView(usingTextLayoutManager: false)
         } else {
             codeView = LoomCodeTextView(frame: .zero)
