@@ -27,21 +27,21 @@ Outside the engine's guarantee: the implementations of host library functions; M
 
 ## Inventory
 
-Lines of Swift in `Sources/` that use an unsafe API, counted with the command in [Reproducing the inventory](#reproducing-the-inventory). A line is one use site; a site with separate Swift 6.2 and 6.4 forms counts twice.
+Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address, counted by `scripts/unsafe-inventory.sh` ([Reproducing the inventory](#reproducing-the-inventory)). A line is one use site; a site with separate Swift 6.2 and 6.4 forms counts twice. The counts are pinned in `docs/unsafe-inventory.json`, and `UnsafeInventoryTests` fails when a module grows, when a new module appears, or when a module shrinks without this table and the JSON being lowered too.
 
 | Module | Lines | What they are |
 |---|---:|---|
-| `Loom3DPhysics` | 78 | Solver, collision and broad-phase loops over engine buffers ([below](#physics-2d-game-and-3d)) |
-| `LoomUI` | 71 | System API interop and pixel loops over bitmaps the engine allocates ([below](#loomui)) |
-| `Loom2D` | 63 | Solver, collision and particle loops over engine buffers |
-| `LoomCore` | 43 | The field-access cache word, identity tests, layout scratch and `vDSP`, chart min/max, SHA-256 ([below](#document-execution)) |
-| `LoomGame` | 37 | Tile collider, blocked-grid and A* loops |
-| `Loom3D` | 19 | Metal buffer uploads and writes, frustum planes, the node walk, the glTF writer |
-| `LoomTools` | 11 | The live-reload file-event callback context and the developer inspector's Unix socket |
+| `Loom3DPhysics` | 81 | Solver, collision and broad-phase loops over engine buffers ([below](#physics-2d-game-and-3d)) |
+| `LoomUI` | 85 | System API interop and pixel loops over bitmaps the engine allocates ([below](#loomui)) |
+| `Loom2D` | 64 | Solver, collision and particle loops over engine buffers |
+| `LoomCore` | 46 | The field-access cache word, identity tests, layout scratch and `vDSP`, chart min/max, SHA-256 ([below](#document-execution)) |
+| `LoomGame` | 43 | Tile collider, blocked-grid and A* loops |
+| `Loom3D` | 24 | Metal buffer uploads and writes, frustum planes, the node walk, the glTF writer |
+| `LoomTools` | 12 | The live-reload file-event callback context and the developer inspector's Unix socket |
 | `LoomAssetServer`, `LoomTiledImport` | 5 + 5 | zlib inflate and CRC32 over `Data` buffers |
 | `LoomWireBytes` | 4 | Appending integers and word arrays to `Data` (writes only) |
 | `LoomAudio` | 2 | Copying checked sample arrays into `AVAudioPCMBuffer` channels ([below](#parsers-and-helper-processes)) |
-| `LoomCMSVerifierServer` | 1 | Passing signature bytes to the Security framework |
+| `LoomCMSVerifierServer` | 2 | Passing signature bytes to the Security framework |
 | `LoomFuzz`, `LoomBenchSupport`, benches | 4 + 5 + 8 | Test and benchmark harnesses |
 
 No unsafe API is used in `LoomCompiler`, `LoomGLTF`, `LoomModelPayload`, `LoomAudioPayload`, `LoomAssetClient`, `LoomAssetWire`, `LoomPayloadTransport`, `LoomServiceSandbox`, `LoomNavigation`, `LoomDeformables`, `LoomCommandLine` or `loomc`.
@@ -69,7 +69,7 @@ The other `LoomCore` sites are outside the interpreter:
 
 ## Physics, 2D, game and 3D
 
-`Loom3DPhysics`, `Loom2D`, `LoomGame` and `Loom3D` keep raw-pointer inner loops: `P2Buffer`/`P3Buffer` storage addressed through `unsafeAddress`, SIMD gather and scatter in the contact solvers, polygon views into the shared geometry rows, fixed collision scratch, tree traversal stacks, tile collider and blocked-grid loops, the A* heap, and the Metal instance and bone buffers. Bounds-checked storage in these loops more than doubles the cost of the 2D solver and adds about 60% to the 3D solver, so the data is checked once where it enters.
+`Loom3DPhysics`, `Loom2D`, `LoomGame` and `Loom3D` keep raw-pointer inner loops: `P2Buffer`/`P3Buffer` storage addressed through `unsafeAddress`, SIMD gather and scatter in the contact solvers (the 2D solver gathers contact rows with `loadUnaligned` from its own buffer), polygon views into the shared geometry rows, fixed collision scratch, tree traversal stacks, tile collider and blocked-grid loops, the A* heap, and the Metal instance and bone buffers. Bounds-checked storage in these loops more than doubles the cost of the 2D solver and adds about 60% to the 3D solver, so the data is checked once where it enters.
 
 Untrusted values reach these loops only through admission points that check or clamp them, and the structures the loops read are built only by the engine:
 
@@ -153,7 +153,8 @@ Fuzzing is evidence, not proof: the boundary is the Swift code of the checks on 
 ## Reproducing the inventory
 
 ```sh
-P='Unsafe[A-Za-z]*Pointer|withUnsafe|unsafeBitCast|unsafeDowncast|Unmanaged|assumingMemoryBound|bindMemory|withMemoryRebound|unsafeAddress|unsafelyUnwrapped|\.allocate\(|ManagedBuffer|nonisolated\(unsafe\)|@exclusivity\(unchecked\)'
-for d in Sources/*/; do echo "$(grep -rE "$P" "$d" --include='*.swift' | wc -l) $d"; done | sort -rn
-grep -rn 'exclusivity\|unsafeFlags\|Ounchecked' Sources Package.swift
+scripts/unsafe-inventory.sh
+swift test --filter UnsafeInventoryTests
 ```
+
+The script counts every line that matches `Unsafe*Pointer`, `withUnsafe`, `unsafeBitCast`, `unsafeDowncast`, `Unmanaged`, memory rebinding, `unsafeAddress`, `unsafelyUnwrapped`, `.allocate(`, `ManagedBuffer`, `nonisolated(unsafe)`, `@exclusivity(unchecked)`, `loadUnaligned`, `storeBytes`, `copyMemory`, `withContiguous(Mutable)StorageIfAvailable` and `.baseAddress`, then checks that no module uses unchecked exclusivity, `unsafeFlags` or `-Ounchecked`.

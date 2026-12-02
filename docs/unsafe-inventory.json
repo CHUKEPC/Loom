@@ -1,0 +1,19 @@
+{
+  "Loom2D": 64,
+  "Loom3D": 24,
+  "Loom3DPhysics": 81,
+  "LoomAssetServer": 5,
+  "LoomAudio": 2,
+  "LoomBenchSupport": 5,
+  "LoomCMSVerifierServer": 2,
+  "LoomCore": 46,
+  "LoomFuzz": 4,
+  "LoomGame": 43,
+  "LoomTiledImport": 5,
+  "LoomTools": 12,
+  "LoomUI": 85,
+  "LoomWireBytes": 4,
+  "loom2dbench": 2,
+  "loom3dphysbench": 2,
+  "loombench": 4
+}
