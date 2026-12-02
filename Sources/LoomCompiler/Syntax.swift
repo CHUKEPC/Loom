@@ -41,7 +41,11 @@ struct Lexer {
         u16 = offsetBase
     }
 
-    static let symbols = ["...", "&&", "||", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "??", "?.", "->", "{", "}", "(", ")", "[", "]", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "?", "$"]
+    private static let symbolsByFirstCharacter: [Character: [(text: String, characters: [Character])]] = {
+        let symbols = ["...", "&&", "||", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "??", "?.", "->", "{", "}", "(", ")", "[", "]", ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "?", "$"]
+        let candidates = symbols.map { (text: $0, characters: Array($0)) }
+        return Dictionary(grouping: candidates, by: { $0.characters[0] })
+    }()
 
     func isPercentEnd(_ from: Int) -> Bool {
         var j = from
@@ -136,14 +140,13 @@ struct Lexer {
                 }
                 produced.append(Token(kind: .string(s), loc: loc, end: u16, interpolations: interpolations))
             } else {
-                var matched: String? = nil
-                for sym in Lexer.symbols {
-                    let sc = Array(sym)
-                    if i + sc.count <= chars.count && Array(chars[i..<i + sc.count]) == sc { matched = sym; break }
+                let match = Lexer.symbolsByFirstCharacter[c]?.first { symbol in
+                    let end = i + symbol.characters.count
+                    return end <= chars.count && chars[i..<end].elementsEqual(symbol.characters)
                 }
-                guard let m = matched else { throw CompileError(message: "unexpected character '\(c)'", line: loc.line, column: loc.column) }
-                for _ in 0..<m.count { advance() }
-                produced.append(Token(kind: .symbol(m), loc: loc, end: u16))
+                guard let match else { throw CompileError(message: "unexpected character '\(c)'", line: loc.line, column: loc.column) }
+                for _ in match.characters { advance() }
+                produced.append(Token(kind: .symbol(match.text), loc: loc, end: u16))
             }
         }
     }
