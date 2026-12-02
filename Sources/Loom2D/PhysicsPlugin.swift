@@ -199,6 +199,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     var usesJoints = false
     var anchors: [String: CGPoint] = [:]
     var watchers: [Int: Watcher] = [:]
+    private var watcherOrder: [Int] = []
     var nextWatcher = 0
     var ticking = false
     var clock: Double = 0
@@ -1529,8 +1530,14 @@ extension LoomPhysicsPlugin {
         let key = nextWatcher
         nextWatcher += 1
         watchers[key] = Watcher(name: name, id: id, everyMs: every, last: -.infinity, emit: emit)
+        watcherOrder.append(key)
         if let v = value(for: watchers[key]!) { emit(v) }
-        return { [weak self] in self?.watchers[key] = nil }
+        return { [weak self] in
+            guard let self, self.watchers.removeValue(forKey: key) != nil else { return }
+            if let index = self.watcherOrder.firstIndex(of: key) {
+                self.watcherOrder.remove(at: index)
+            }
+        }
     }
 
     func value(for w: Watcher) -> Value? {
@@ -1554,7 +1561,7 @@ extension LoomPhysicsPlugin {
 
     func readBack(final: Bool) {
         let now = clock * 1000
-        for key in watchers.keys.sorted() {
+        for key in watcherOrder {
             guard var w = watchers[key] else { continue }
             guard final || now - w.last >= w.everyMs else { continue }
             w.last = now
