@@ -52,6 +52,39 @@ final class InteractionTests: XCTestCase {
             eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
     }
 
+    func testTextDragKeepsTheRasterWhileTheSelectedRangeStaysTheSame() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("Text(\"Sphinx of black quartz, judge my vow.\").font(size: 16).selectable().id(\"body\")", window: window)
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let text = try XCTUnwrap(element.renderObject as? TextLayer)
+        let frame = view.renderedFrame(element)
+        let start = CGPoint(x: frame.minX + 4, y: frame.midY)
+        let end = CGPoint(x: frame.minX + 45, y: frame.midY)
+
+        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
+        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        let range = try XCTUnwrap(view.selectedTextRange)
+        let generation = text.generation
+        XCTAssertNotNil(text.image)
+        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        XCTAssertEqual(view.selectedTextRange, range)
+        XCTAssertEqual(text.generation, generation)
+
+        text.selection = (range, NSColor.systemRed.cgColor)
+        XCTAssertGreaterThan(text.generation, generation)
+        let recolored = text.generation
+        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        XCTAssertGreaterThan(text.generation, recolored)
+
+        let next = CGPoint(x: end.x + 30, y: end.y)
+        let extended = text.generation
+        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: next))
+        XCTAssertNotEqual(view.selectedTextRange, range)
+        XCTAssertGreaterThan(text.generation, extended)
+        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: next))
+    }
+
     func testPointerFocusOptInPreservesAnEditorWithinTheRegion() throws {
         let window = window()
         defer { window.close() }

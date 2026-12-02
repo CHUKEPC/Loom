@@ -561,6 +561,7 @@ final class TextLayer: LoomLayer {
     var generation = 0
     var selection: (range: NSRange, color: CGColor)? {
         didSet {
+            if let selection, let oldValue, selection.range == oldValue.range, selection.color == oldValue.color, image != nil { return }
             renderedKey = nil
             refresh()
         }
