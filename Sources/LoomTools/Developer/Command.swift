@@ -86,7 +86,7 @@ public struct LoomDeveloperCommand {
             guard let trust = LoomTrust.allCases.first(where: { $0.name == name }) else { throw LoomToolError("--trust takes untrusted, user or app") }
             return trust
         } ?? .app
-        let tools = LoomDeveloperTools(root: root, libraries: library.map { [$0] } ?? [], profile: profile, trust: trust)
+        lazy var tools = LoomDeveloperTools(root: root, libraries: library.map { [$0] } ?? [], profile: profile, trust: trust)
         let scenario = values["--scenario"]
         func result(_ message: String, _ payload: [String: Any], ok: Bool = true) -> Result {
             Result(ok: ok, message: message, payload: payload)

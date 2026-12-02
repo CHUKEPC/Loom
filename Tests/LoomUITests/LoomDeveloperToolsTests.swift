@@ -323,6 +323,27 @@ final class LoomDeveloperToolsTests: XCTestCase {
         XCTAssertFalse(emptyTopics.contains("cli"))
     }
 
+    func testDocsAndScaffoldingSkipTheRuntimeLibraryRegistry() throws {
+        let root = try workspace()
+        let previous = LoomHostProfile.current
+        let previousRoot = LoomDocs.repositoryRoot
+        defer {
+            LoomHostProfile.current = previous
+            LoomDocs.repositoryRoot = previousRoot
+        }
+        var registryBuilds = 0
+        LoomHostProfile.current = LoomHostProfile(name: "Example", prelude: { nil }, libraries: {
+            registryBuilds += 1
+            return previous.libraries()
+        })
+        let command = LoomDeveloperCommand(currentDirectory: root)
+        XCTAssertTrue(command.run(["docs", "--repo", root.path, "--json"]).ok)
+        XCTAssertTrue(command.run(["new", "screen", "example", "--repo", root.path]).ok)
+        XCTAssertEqual(registryBuilds, 0)
+        XCTAssertTrue(command.run(["check", "example.loom", "--repo", root.path]).ok)
+        XCTAssertEqual(registryBuilds, 1)
+    }
+
     func testCheckAndTestUseTheRequestedTrustAndHostProfile() throws {
         let folder = try workspace()
         let cli = LoomDeveloperCommand(currentDirectory: folder)
