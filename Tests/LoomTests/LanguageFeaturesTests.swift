@@ -69,6 +69,21 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(text(LoomRuntime(document: document)), ["Default!", "Caller5", "Caller", "Caller", "5"])
     }
 
+    func testSortKeepsStringOrderAndMixedNumberCoercion() throws {
+        let document = try compile("""
+        state result = []
+        on sortInput(input) { result = sort(input) }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+
+        XCTAssertTrue(runtime.handle("sortInput", [["2", "10", "20", "3"]]))
+        XCTAssertEqual(runtime.value(of: "result"), ["10", "2", "20", "3"])
+
+        XCTAssertTrue(runtime.handle("sortInput", [["10", 2, 20]]))
+        XCTAssertEqual(runtime.value(of: "result"), [2, "10", 20])
+    }
+
     func testImportsRequireAnExplicitResolver() {
         XCTAssertThrowsError(try compile("""
         import widgets from "./widgets.loom"

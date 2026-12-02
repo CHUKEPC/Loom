@@ -925,10 +925,12 @@ public enum VM {
     }
 
     static func compare(_ a: Value, _ b: Value) -> Int? {
-        if let x = a.asDouble, let y = b.asDouble, !(a.asString != nil && b.asString != nil) {
+        if case let (.string(x), .string(y)) = (a, b) {
             return x < y ? -1 : (x > y ? 1 : 0)
         }
-        if let x = a.asString, let y = b.asString { return x < y ? -1 : (x > y ? 1 : 0) }
+        if let x = a.asDouble, let y = b.asDouble {
+            return x < y ? -1 : (x > y ? 1 : 0)
+        }
         return nil
     }
 
