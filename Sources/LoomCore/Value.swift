@@ -172,15 +172,21 @@ extension Array where Element == Value {
 
 public struct SlotSet: Hashable {
     public private(set) var bits: UInt64
-    public private(set) var overflow: [UInt64]
-    private var firstOverflowWord = Int.max
+    private var overflowRun: [UInt64]
 
-    public init() { bits = 0; overflow = [] }
+    public init() { bits = 0; overflowRun = [] }
     public init(_ slot: Int) { self.init(); insert(slot) }
 
     public static let empty = SlotSet()
 
-    public var isEmpty: Bool { bits == 0 && overflow.isEmpty }
+    public var overflow: [UInt64] {
+        guard let first = overflowRun.first else { return [] }
+        return [UInt64](repeating: 0, count: Int(truncatingIfNeeded: first)) + overflowRun.dropFirst()
+    }
+
+    public var isEmpty: Bool { bits == 0 && overflowRun.isEmpty }
+
+    private var firstOverflowWord: Int { Int(truncatingIfNeeded: overflowRun[0]) }
 
     public mutating func insert(_ slot: Int) {
         guard slot >= 0 else { return }
@@ -189,51 +195,76 @@ public struct SlotSet: Hashable {
             return
         }
         let word = slot / 64 - 1
-        while overflow.count <= word { overflow.append(0) }
-        overflow[word] |= 1 << UInt64(slot % 64)
-        firstOverflowWord = min(firstOverflowWord, word)
+        let bit: UInt64 = 1 << UInt64(slot % 64)
+        guard !overflowRun.isEmpty else {
+            overflowRun = [UInt64(word), bit]
+            return
+        }
+        extendOverflowRun(from: word, to: word + 1)
+        overflowRun[word - firstOverflowWord + 1] |= bit
+    }
+
+    private mutating func extendOverflowRun(from start: Int, to end: Int) {
+        let first = firstOverflowWord
+        if start < first {
+            var run = [UInt64](repeating: 0, count: first - start + 1)
+            run[0] = UInt64(start)
+            run.append(contentsOf: overflowRun.dropFirst())
+            overflowRun = run
+        }
+        let missing = end - (firstOverflowWord + overflowRun.count - 1)
+        if missing > 0 { overflowRun.append(contentsOf: repeatElement(0, count: missing)) }
     }
 
     public func contains(_ slot: Int) -> Bool {
         guard slot >= 0 else { return false }
         if slot < 64 { return bits & (1 << UInt64(slot)) != 0 }
-        let word = slot / 64 - 1
-        return word < overflow.count && overflow[word] & (1 << UInt64(slot % 64)) != 0
+        guard !overflowRun.isEmpty else { return false }
+        let index = slot / 64 - firstOverflowWord
+        return index >= 1 && index < overflowRun.count && overflowRun[index] & (1 << UInt64(slot % 64)) != 0
     }
 
     public mutating func formUnion(_ other: SlotSet) {
         bits |= other.bits
-        if !other.overflow.isEmpty {
-            while overflow.count < other.overflow.count { overflow.append(0) }
-            firstOverflowWord = min(firstOverflowWord, other.firstOverflowWord)
-            for i in other.firstOverflowWord..<other.overflow.count { overflow[i] |= other.overflow[i] }
+        guard !other.overflowRun.isEmpty else { return }
+        guard !overflowRun.isEmpty else {
+            overflowRun = other.overflowRun
+            return
         }
+        let otherFirst = other.firstOverflowWord
+        extendOverflowRun(from: otherFirst, to: otherFirst + other.overflowRun.count - 1)
+        let offset = otherFirst - firstOverflowWord
+        for i in 1..<other.overflowRun.count { overflowRun[i + offset] |= other.overflowRun[i] }
     }
 
     @inline(__always)
     public func intersects(_ other: SlotSet) -> Bool {
         if bits & other.bits != 0 { return true }
-        let start = max(firstOverflowWord, other.firstOverflowWord)
-        let end = min(overflow.count, other.overflow.count)
+        guard !overflowRun.isEmpty, !other.overflowRun.isEmpty else { return false }
+        let first = firstOverflowWord
+        let otherFirst = other.firstOverflowWord
+        let start = max(first, otherFirst)
+        let end = min(first + overflowRun.count, otherFirst + other.overflowRun.count) - 1
         guard start < end else { return false }
-        for i in start..<end where overflow[i] & other.overflow[i] != 0 { return true }
+        for word in start..<end where overflowRun[word - first + 1] & other.overflowRun[word - otherFirst + 1] != 0 { return true }
         return false
     }
 
     public func isOnly(_ slot: Int) -> Bool {
         guard slot >= 0 else { return false }
-        let word = slot < 64 ? -1 : slot / 64 - 1
         let bit: UInt64 = 1 << UInt64(slot % 64)
-        guard bits == (word < 0 ? bit : 0) else { return false }
-        if word < 0 { return overflow.isEmpty }
-        return firstOverflowWord == word && overflow.count == word + 1 && overflow[word] == bit
+        if slot < 64 { return bits == bit && overflowRun.isEmpty }
+        return bits == 0 && overflowRun.count == 2 && overflowRun[0] == UInt64(slot / 64 - 1) && overflowRun[1] == bit
     }
 
     public var slots: [Int] {
         var r: [Int] = []
         for i in 0..<64 where bits & (1 << UInt64(i)) != 0 { r.append(i) }
-        for (w, word) in overflow.enumerated() {
-            for i in 0..<64 where word & (1 << UInt64(i)) != 0 { r.append((w + 1) * 64 + i) }
+        guard !overflowRun.isEmpty else { return r }
+        let first = firstOverflowWord
+        for index in 1..<overflowRun.count {
+            let word = overflowRun[index]
+            for i in 0..<64 where word & (1 << UInt64(i)) != 0 { r.append((first + index) * 64 + i) }
         }
         return r
     }
