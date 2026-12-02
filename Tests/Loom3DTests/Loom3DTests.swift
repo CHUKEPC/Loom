@@ -132,6 +132,23 @@ final class Loom3DTests: XCTestCase {
         XCTAssertNoThrow(try LoomCompiler.compile("component Tree(x) { Mesh(.cylinder).position([x, 0.5, 0]) }\nScene3D(camera: .ortho(size: 4)) { Tree(x: 1); if true { Light(.ambient) } }"))
     }
 
+    func testUnrotatedTransformPreservesScaleAndSignedZeros() {
+        let t = F3(2, 4, -1), s = F3(-2, 3, 4)
+        let m = M3D.trs(t, .zero, s)
+        XCTAssertEqual(m.columns.0, F4(-2, 0, 0, 0))
+        XCTAssertEqual(m.columns.1, F4(0, 3, 0, 0))
+        XCTAssertEqual(m.columns.2, F4(0, 0, 4, 0))
+        XCTAssertEqual(m.columns.3, F4(2, 4, -1, 1))
+        XCTAssertEqual(m.columns.0.y.bitPattern, Float(-0.0).bitPattern)
+        XCTAssertEqual(m.columns.0.z.bitPattern, Float(0.0).bitPattern)
+
+        let rotated = M3D.trs(t, F3(0, 90, 0), s)
+        let point = rotated * F4(1, 0, 0, 1)
+        XCTAssertEqual(point.x, 2, accuracy: 1e-6)
+        XCTAssertEqual(point.y, 4, accuracy: 1e-6)
+        XCTAssertEqual(point.z, 1, accuracy: 1e-6)
+    }
+
     func testFrustumCulling() {
         let vp = M3D.perspective(fovY: 1, aspect: 1, near: 0.1, far: 50) * M3D.lookAt(eye: F3(0, 0, 10), target: F3(0, 0, 0))
         let planes = M3D.frustumPlanes(vp)
