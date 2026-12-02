@@ -315,16 +315,21 @@ public final class LoomNavMesh {
                 for i in begin..<(end - 1) {
                     let edgeA = Int(entries[i])
                     let rangeA = edgeCells[edgeA]
+                    let polygonA = edgePolygon[edgeA]
+                    let a = vertices[edgeA], b = vertices[Int(edgeNext[edgeA])]
+                    let direction = SIMD2(b.x - a.x, b.z - a.z)
+                    let length = simd_length(direction)
+                    let unit = length > max(weld, 1e-6) ? direction / length : .zero
                     for j in (i + 1)..<end {
                         checks += 1
                         if checks > Self.maxPairChecks { break scan }
                         let edgeB = Int(entries[j])
-                        if edgePolygon[edgeA] == edgePolygon[edgeB] { continue }
+                        let polygonB = edgePolygon[edgeB]
+                        if polygonA == polygonB { continue }
                         let rangeB = edgeCells[edgeB]
                         if Int(max(rangeA.x, rangeB.x)) != x || Int(max(rangeA.y, rangeB.y)) != z { continue }
-                        if max(rangeA.x, rangeB.x) > min(rangeA.z, rangeB.z) || max(rangeA.y, rangeB.y) > min(rangeA.w, rangeB.w) { continue }
-                        guard let portal = portal(vertices[edgeA], vertices[Int(edgeNext[edgeA])], vertices[edgeB], vertices[Int(edgeNext[edgeB])]) else { continue }
-                        let polygonA = edgePolygon[edgeA], polygonB = edgePolygon[edgeB]
+                        guard let portal = portal(a, b, vertices[edgeB], vertices[Int(edgeNext[edgeB])],
+                                                  length: length, unit: unit) else { continue }
                         pairSource.append(polygonA)
                         pairTarget.append(polygonB)
                         pairLeft.append(portal.left)
@@ -367,15 +372,13 @@ public final class LoomNavMesh {
         linkMid = mids
     }
 
-    private func portal(_ a1: SIMD3<Float>, _ b1: SIMD3<Float>, _ a2: SIMD3<Float>, _ b2: SIMD3<Float>) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
+    private func portal(_ a1: SIMD3<Float>, _ b1: SIMD3<Float>, _ a2: SIMD3<Float>, _ b2: SIMD3<Float>,
+                        length: Float, unit: SIMD2<Float>) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
         let weldSquared = weld * weld
         if simd_distance_squared(a1, b2) <= weldSquared && simd_distance_squared(b1, a2) <= weldSquared {
             return (b1, a1)
         }
-        let direction = SIMD2(b1.x - a1.x, b1.z - a1.z)
-        let length = simd_length(direction)
         guard length > weld, length > 1e-6 else { return nil }
-        let unit = direction / length
         let other = SIMD2(b2.x - a2.x, b2.z - a2.z)
         guard simd_dot(unit, other) < 0 else { return nil }
         let offsetA = SIMD2(a2.x - a1.x, a2.z - a1.z)
