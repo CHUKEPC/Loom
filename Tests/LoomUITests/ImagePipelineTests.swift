@@ -244,6 +244,7 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(a?.dataProvider?.data as Data?, LoomWallpaperGradient.image(size: size, colors: colors, positions: LoomWallpaperGradient.positions(3))?.dataProvider?.data as Data?)
         let morph = LoomWallpaperGradient.morph(size: size, colors: colors, from: 0, to: 7, duration: 0.5)
         XCTAssertEqual(morph.count, 15)
+        XCTAssertLessThan(Set(morph.map(ObjectIdentifier.init)).count, morph.count)
         XCTAssertTrue(morph.first === LoomWallpaperGradient.morph(size: size, colors: colors, from: 0, to: 7, duration: 0.5).first)
     }
 
