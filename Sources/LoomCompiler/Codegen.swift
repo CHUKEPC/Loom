@@ -175,6 +175,8 @@ struct Codegen {
     var exprs: [Expr] = []
     var exprIndex: [Expr: Int32] = [:]
     var actions: [Action] = []
+    private var actionIndices: [Action: Int32] = [:]
+    private var indexedActionCount = 0
     var slots: [String: Int32] = [:]
     var expansionDepth = 0
     var sourceMap: [Int32: Int] = [:]
@@ -2213,9 +2215,21 @@ struct Codegen {
         }
         let ops = try actionOps(stmts, scope)
         let a = Action(ops: ops, exclusive: exclusive)
-        if let i = actions.firstIndex(of: a) { return Int32(i) }
+        let index = Int32(actions.count)
+        if actions.count < 24 {
+            if let i = actions.firstIndex(of: a) { return Int32(i) }
+        } else {
+            for i in indexedActionCount..<actions.count {
+                let existing = actions[i]
+                if actionIndices[existing] == nil { actionIndices[existing] = Int32(i) }
+            }
+            indexedActionCount = actions.count
+            if let i = actionIndices[a] { return i }
+            actionIndices[a] = index
+            indexedActionCount += 1
+        }
         actions.append(a)
-        return Int32(actions.count - 1)
+        return index
     }
 
     mutating func slot(_ name: String, _ l: Location, scope: Scope) throws -> Int32 {
