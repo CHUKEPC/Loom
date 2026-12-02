@@ -581,7 +581,18 @@ public enum LoomRichMarkdown {
 
     public static let codeFill = ColorRef.alpha(.token("secondary"), 0.12)
 
+    private static let markers = Array("*~`[\\|".utf8)
+
     public static func parse(_ text: String) -> LoomRichText {
+        var source = text
+        let hasMarker = source.withUTF8 { bytes in
+            guard let start = bytes.baseAddress else { return false }
+            return markers.contains { memchr(start, Int32($0), bytes.count) != nil }
+        }
+        if !hasMarker {
+            let runs = text.isEmpty ? [] : [LoomRun(location: 0, length: text.utf16.count)]
+            return LoomRichText(string: text, runs: runs)
+        }
         let s = Array(text.utf16)
         var out: [UInt16] = []
         var runs: [LoomRun] = []

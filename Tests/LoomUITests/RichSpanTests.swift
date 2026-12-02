@@ -57,6 +57,15 @@ final class RichSpanTests: XCTestCase {
         _ = window
     }
 
+    func testPlainRichMarkdownPreservesUTF16RangesAndText() {
+        XCTAssertTrue(LoomRichMarkdown.parse("").runs.isEmpty)
+        for text in ["Plain label", "Cafe\u{301} 👩🏽‍💻", "line one\n行二", "left\u{0}right"] {
+            let rich = LoomRichMarkdown.parse(text)
+            XCTAssertEqual(Array(rich.string.utf8), Array(text.utf8))
+            XCTAssertEqual(rich.runs, [LoomRun(location: 0, length: text.utf16.count)])
+        }
+    }
+
     func testRichMarkdownParsesCodeStrikeItalicBoldAndLinks() {
         let r = LoomRichMarkdown.parse("Use `a*b` and ~~old~~ *new* **bold** [x](y) \\*not\\* * lone")
         XCTAssertEqual(r.string, "Use a*b and old new bold x *not* * lone")
