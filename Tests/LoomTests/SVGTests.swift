@@ -32,6 +32,28 @@ final class SVGTests: XCTestCase {
         XCTAssertTrue(runtime.root.style.vector === decoded.vectors[0])
     }
 
+    func testVectorFloatArraysRoundTripBitPatterns() throws {
+        var content = VectorContent()
+        content.width = 32
+        content.height = 32
+        content.viewBox = [0, 0, 32, 32]
+        content.verbs = [VectorVerb.move.rawValue, VectorVerb.line.rawValue]
+        content.points = [-0.0, 0.125, -2.75, 4]
+        content.transforms = [1, 0, 0, 1, -3.25, 0.5]
+        content.dashes = [0, 1.5, 2.25]
+        var node = VectorNode()
+        node.end = 1
+        node.verbCount = 2
+        node.transform = 0
+        node.dashCount = 3
+        content.nodes = [node]
+
+        let bytes = LoomVector(content).encoded()
+        let decoded = try LoomVector.decode(bytes)
+        XCTAssertEqual(decoded.content.points.map(\.bitPattern), content.points.map(\.bitPattern))
+        XCTAssertEqual(decoded.encoded(), bytes)
+    }
+
     func testDocumentsWithoutSvgKeepFormatFour() throws {
         let data = try LoomCompiler.compile("Text(\"a\")").encoded()
         XCTAssertEqual(data[4], 4)

@@ -434,7 +434,17 @@ extension Reader {
         let n = try uint(max: max)
         guard n <= (bytes.count - pos) / 4 else { throw fail("floats past end") }
         var out = [Float](repeating: 0, count: n)
+        #if _endian(little)
+        let end = pos + n * MemoryLayout<Float>.size
+        out.withUnsafeMutableBytes { destination in
+            bytes.withUnsafeBytes { source in
+                destination.copyMemory(from: UnsafeRawBufferPointer(rebasing: source[pos..<end]))
+            }
+        }
+        pos = end
+        #else
         for i in 0..<n { out[i] = try float() }
+        #endif
         return out
     }
 }
