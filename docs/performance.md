@@ -19,6 +19,8 @@ Loom is built so that the work an update, a scroll event or a theme switch does 
 
 A compiled document is small (a typical settings screen is about 2 KB) and decodes in microseconds. The decoded form is compact as well: runs of consecutive child indices are stored as a range, identical property lists are shared across the document, and ASCII string tables skip re-validation. Decoding is bounded and validated; see [security.md](security.md).
 
+When at least eight property lists repeat in a document of 256 nodes or more, the decoder starts reusing recently validated property lists up to 128 bytes long. A hit compares the whole encoded list and charges its constant values to the document budget.
+
 ## Lazy lists
 
 A `List`, `List(.horizontal)` or `LazyGrid` instantiates rows only near the viewport and releases far rows.

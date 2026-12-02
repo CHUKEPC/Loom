@@ -267,6 +267,46 @@ struct Reader {
     }
 }
 
+private struct RecentPropLists {
+    private struct Entry {
+        let start: Int
+        let length: Int
+        let constantValues: Int
+        let props: [Prop]
+    }
+
+    static let minimumNodes = 256
+    static let minimumMatches = 8
+    private static let bucketCount = 64
+    private static let maximumLength = 128
+    private var buckets: [Entry?] = []
+
+    func bucket(in reader: Reader, start: Int) -> Int? {
+        let bytes = reader.bytes
+        guard bytes.count - start >= 4 else { return nil }
+        let prefix = UInt32(bytes[start]) | (UInt32(bytes[start + 1]) << 8)
+            | (UInt32(bytes[start + 2]) << 16) | (UInt32(bytes[start + 3]) << 24)
+        return Int((prefix &* 0x9e3779b9) >> 26)
+    }
+
+    func read(_ reader: inout Reader, start: Int, bucket: Int) -> [Prop]? {
+        guard !buckets.isEmpty, let entry = buckets[bucket], entry.constantValues <= reader.remainingValues,
+              entry.length <= reader.bytes.count - start else { return nil }
+        let current = reader.bytes[start..<start + entry.length]
+        let previous = reader.bytes[entry.start..<entry.start + entry.length]
+        guard current.elementsEqual(previous) else { return nil }
+        reader.remainingValues -= entry.constantValues
+        reader.pos = start + entry.length
+        return entry.props
+    }
+
+    mutating func remember(_ props: [Prop], start: Int, length: Int, constantValues: Int, bucket: Int) {
+        guard length <= Self.maximumLength else { return }
+        if buckets.isEmpty { buckets = [Entry?](repeating: nil, count: Self.bucketCount) }
+        buckets[bucket] = Entry(start: start, length: length, constantValues: constantValues, props: props)
+    }
+}
+
 struct PropListPool {
     private struct Entry {
         let start: Int
@@ -288,7 +328,7 @@ struct PropListPool {
         mask = size - 1
     }
 
-    mutating func share(_ bytes: [UInt8], from start: Int, to end: Int, _ props: inout [Prop]) {
+    mutating func share(_ bytes: [UInt8], from start: Int, to end: Int, _ props: inout [Prop]) -> Bool {
         var hash: UInt64 = 0xcbf29ce484222325
         for i in start..<end { hash = (hash ^ UInt64(bytes[i])) &* 0x100000001b3 }
         let length = end - start
@@ -300,15 +340,16 @@ struct PropListPool {
             let entry = entries[index - 1]
             if entry.hash == hash, entry.end - entry.start == length, PropListPool.same(bytes, entry.start, start, length) {
                 props = entry.props
-                return
+                return true
             }
             probes += 1
-            guard probes < PropListPool.probeLimit else { return }
+            guard probes < PropListPool.probeLimit else { return false }
             slot = (slot + 1) & mask
         }
-        guard entries.count < table.count / 2 else { return }
+        guard entries.count < table.count / 2 else { return false }
         entries.append(Entry(start: start, end: end, hash: hash, props: props))
         table[slot] = Int32(entries.count)
+        return false
     }
 
     private static func same(_ bytes: [UInt8], _ a: Int, _ b: Int, _ length: Int) -> Bool {
@@ -584,27 +625,43 @@ extension Document {
         let nodeCount = try r.uint(max: limits.maxNodes)
         var nodes: [Node] = []
         var propertyLists = PropListPool(nodes: min(nodeCount, r.bytes.count - r.pos))
+        var recentLists = RecentPropLists()
+        var matchesUntilCaching = nodeCount >= RecentPropLists.minimumNodes ? RecentPropLists.minimumMatches : -1
         nodes.reserveCapacity(min(nodeCount, r.bytes.count))
         for _ in 0..<nodeCount {
             guard let kind = NodeKind(rawValue: try r.u8()) else { throw r.fail("bad node kind") }
             let locals = try r.u8()
             let propsStart = r.pos
             let pc = try r.uint(max: 64)
-            var props: [Prop] = []
-            props.reserveCapacity(pc)
-            for _ in 0..<pc {
-                guard let key = PropKey(rawValue: try r.u8()) else { throw r.fail("bad prop key") }
-                let value: PropValue
-                switch try r.u8() {
-                case 0: value = .constant(try r.value())
-                case 1: value = .expr(try r.index32(below: exprCount))
-                case 2: value = .binding(try r.index32(below: stateCount))
-                case 3: value = .action(try r.index32(below: actionCount))
-                default: throw r.fail("bad prop tag")
+            let bucket = pc > 0 && matchesUntilCaching == 0 ? recentLists.bucket(in: r, start: propsStart) : nil
+            let props: [Prop]
+            if let bucket, let cached = recentLists.read(&r, start: propsStart, bucket: bucket) {
+                props = cached
+            } else {
+                let remainingValues = r.remainingValues
+                var decoded: [Prop] = []
+                decoded.reserveCapacity(pc)
+                for _ in 0..<pc {
+                    guard let key = PropKey(rawValue: try r.u8()) else { throw r.fail("bad prop key") }
+                    let value: PropValue
+                    switch try r.u8() {
+                    case 0: value = .constant(try r.value())
+                    case 1: value = .expr(try r.index32(below: exprCount))
+                    case 2: value = .binding(try r.index32(below: stateCount))
+                    case 3: value = .action(try r.index32(below: actionCount))
+                    default: throw r.fail("bad prop tag")
+                    }
+                    decoded.append(Prop(key, value))
                 }
-                props.append(Prop(key, value))
+                if pc != 0, propertyLists.share(r.bytes, from: propsStart, to: r.pos, &decoded), matchesUntilCaching > 0 {
+                    matchesUntilCaching -= 1
+                }
+                if let bucket {
+                    recentLists.remember(decoded, start: propsStart, length: r.pos - propsStart,
+                                         constantValues: remainingValues - r.remainingValues, bucket: bucket)
+                }
+                props = decoded
             }
-            if pc != 0 { propertyLists.share(r.bytes, from: propsStart, to: r.pos, &props) }
             let cc = try r.uint(max: nodeCount)
             var children = NodeChildren()
             if cc > 0 {
