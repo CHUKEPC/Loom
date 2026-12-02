@@ -448,17 +448,14 @@ extension Reader {
     @inline(never)
     private static func decodeFloats(_ bytes: ArraySlice<UInt8>, count: Int) -> [Float] {
         let input = bytes.span
-        var result = ContiguousArray<Float>(repeating: 0, count: count)
-        do {
-            var output = result.mutableSpan
-            var offset = 0
-            for i in 0..<count {
-                let bits = UInt32(input[offset]) | UInt32(input[offset + 1]) << 8 |
-                    UInt32(input[offset + 2]) << 16 | UInt32(input[offset + 3]) << 24
-                output[i] = Float(bitPattern: bits)
-                offset += 4
-            }
+        var result = [Float](repeating: 0, count: count)
+        var offset = 0
+        for i in 0..<count {
+            let bits = UInt32(input[offset]) | UInt32(input[offset + 1]) << 8 |
+                UInt32(input[offset + 2]) << 16 | UInt32(input[offset + 3]) << 24
+            result[i] = Float(bitPattern: bits)
+            offset += 4
         }
-        return Array(result)
+        return result
     }
 }
