@@ -147,7 +147,7 @@ extension VM {
                 return .int(-1)
             case let .string(text):
                 guard let part = second.asString, text.utf8.count <= stringLimit, part.utf8.count <= stringLimit else { return .null }
-                return .int(characterIndex(of: Array(part), in: Array(text), from: start))
+                return .int(characterIndex(of: part, in: text, from: start))
             default: return .null
             }
         case .removeAt:
@@ -210,8 +210,19 @@ extension VM {
 
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
-    static func characterIndex(of needle: [Character], in text: [Character], from start: Int) -> Int {
-        guard start <= text.count else { return -1 }
+    static func characterIndex(of part: String, in text: String, from start: Int) -> Int {
+        let isIndependentASCII: (UInt8) -> Bool = { $0 < 128 && $0 != UInt8(ascii: "\r") }
+        let bytes = text.utf8
+        let pattern = part.utf8
+        if pattern.allSatisfy(isIndependentASCII), bytes.allSatisfy(isIndependentASCII) {
+            guard start <= bytes.count else { return -1 }
+            return patternIndex(of: Array(pattern), in: bytes.dropFirst(start), from: start)
+        }
+        guard let startIndex = text.index(text.startIndex, offsetBy: start, limitedBy: text.endIndex) else { return -1 }
+        return patternIndex(of: Array(part), in: text[startIndex...], from: start)
+    }
+
+    private static func patternIndex<Text: Sequence>(of needle: [Text.Element], in text: Text, from start: Int) -> Int where Text.Element: Equatable {
         guard !needle.isEmpty else { return start }
         var failure = [Int](repeating: 0, count: needle.count)
         var k = 0
@@ -221,10 +232,12 @@ extension VM {
             failure[i] = k
         }
         var matched = 0
-        for i in start..<text.count {
-            while matched > 0 && text[i] != needle[matched] { matched = failure[matched - 1] }
-            if text[i] == needle[matched] { matched += 1 }
-            if matched == needle.count { return i - needle.count + 1 }
+        var index = start
+        for element in text {
+            while matched > 0 && element != needle[matched] { matched = failure[matched - 1] }
+            if element == needle[matched] { matched += 1 }
+            if matched == needle.count { return index - needle.count + 1 }
+            index += 1
         }
         return -1
     }
