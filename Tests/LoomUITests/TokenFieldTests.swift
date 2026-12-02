@@ -84,6 +84,56 @@ final class TokenFieldTests: XCTestCase {
         w.close()
     }
 
+    func testResizingReusesFittingTitlesAndRedrawsForTruncationThemeAndScale() throws {
+        final class BackingWindow: NSWindow {
+            var scale: CGFloat = 1
+            override var backingScaleFactor: CGFloat { scale }
+        }
+
+        let source = """
+        state q = ""
+        state toks = []
+        TokenField("Find", text: $q, tokens: toks).fillWidth().id("t")
+        """
+        let document = try LoomCompiler.compile(source)
+        let frame = CGRect(x: 0, y: 0, width: 520, height: 220)
+        let window = BackingWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let titles: [Value] = [.string("Plans"), .string(String(repeating: "Draft for review ", count: 5))]
+        let view = LoomView(document: document, theme: .light, initialState: ["toks": .list(titles)], frame: frame)
+        window.contentView = view
+        view.updateNow()
+        let control = try XCTUnwrap(field(view))
+        let layers = (control.container.sublayers ?? []).compactMap { $0 as? LoomTokenizedView.TokenLayer }
+        let short = try XCTUnwrap(layers.first)
+        let long = try XCTUnwrap(layers.last)
+        let shortRaster = try XCTUnwrap(short.title.contents as AnyObject?)
+        let longRaster = try XCTUnwrap(long.title.contents as AnyObject?)
+        let longWidth = long.bounds.width
+
+        view.setFrameSize(CGSize(width: 145, height: frame.height))
+        view.updateNow()
+        XCTAssertTrue(short.title.contents as AnyObject? === shortRaster)
+        XCTAssertFalse(long.title.contents as AnyObject? === longRaster)
+        XCTAssertLessThan(long.bounds.width, longWidth)
+
+        view.setFrameSize(frame.size)
+        view.updateNow()
+        XCTAssertTrue(short.title.contents as AnyObject? === shortRaster)
+        XCTAssertEqual(long.bounds.width, longWidth)
+
+        window.scale = 2
+        control.viewDidChangeBackingProperties()
+        XCTAssertEqual(short.title.contentsScale, 2)
+        let scaledRaster = try XCTUnwrap(short.title.contents as AnyObject?)
+        XCTAssertFalse(scaledRaster === shortRaster)
+
+        view.theme = .dark
+        view.updateNow()
+        XCTAssertFalse(short.title.contents as AnyObject? === scaledRaster)
+    }
+
     func testFailedTokensAreMarked() throws {
         let (w, view) = try make(TokenFieldTests.source)
         let f = try XCTUnwrap(field(view))

@@ -153,6 +153,8 @@ The native search field, 30 pt tall and as wide as offered, with a magnifier, a 
 
 A text input with removable tokens before the typed text, growing with its rows. `tokens` is a list of `["id": Int, "title": String]`; a click on a token's clear glyph, or Backspace on a selected token, runs `onRemove` with `id`, and the screen drops it from `tokens`. `failed` paints those tokens red.
 
+During a width change, the control reuses title images that fit in full at the current backing scale. It rasterizes truncated titles for the new width.
+
 ### CodeField
 
 `CodeField(count: 5, code: $slot)`

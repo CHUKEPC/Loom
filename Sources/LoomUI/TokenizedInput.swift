@@ -114,7 +114,14 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
     private var failed: Set<Int64> = []
     private var contentHeight: CGFloat = 30
     private var clearSize = NSSize.zero
-    private var titleCache: [String: (image: CGImage?, size: NSSize)] = [:]
+    struct TitleRaster {
+        let image: CGImage?
+        let size: NSSize
+        let fittingWidth: CGFloat?
+        let scale: CGFloat
+    }
+
+    private var titleCache: [String: TitleRaster] = [:]
     private var selectedIndex: Int? {
         didSet { if selectedIndex != oldValue { paintTokens() } }
     }
@@ -225,11 +232,12 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         NSRect(x: frame.minX - pad.left, y: frame.minY - pad.top, width: frame.width + pad.left + pad.right, height: frame.height + pad.top + pad.bottom)
     }
 
-    static func line(_ string: String, font: NSFont, color: NSColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat) {
+    static func line(_ string: String, font: NSFont, color: NSColor?, maxWidth: CGFloat) -> (line: CTLine, width: CGFloat, fullWidth: CGFloat) {
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
         if let color { attributes[.foregroundColor] = color }
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
-        var width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+        let fullWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+        var width = fullWidth
         if width > maxWidth {
             let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
             if let cut = CTLineCreateTruncatedLine(line, Double(maxWidth), .end, token) {
@@ -237,7 +245,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
                 width = min(maxWidth, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
             }
         }
-        return (line, ceil(width))
+        return (line, ceil(width), fullWidth)
     }
 
     static func lineHeight(_ font: NSFont) -> (height: CGFloat, baseline: CGFloat) {
@@ -247,14 +255,16 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         return (lineHeight + spacing, floor(lineHeight - spacing * 2))
     }
 
-    static func lineImage(_ string: String, font: NSFont, color: NSColor, maxWidth: CGFloat, scale: CGFloat) -> (image: CGImage?, size: NSSize) {
-        let (line, width) = LoomTokenizedView.line(string, font: font, color: color, maxWidth: maxWidth)
+    static func lineImage(_ string: String, font: NSFont, color: NSColor, maxWidth: CGFloat, scale: CGFloat) -> TitleRaster {
+        let (line, width, fullWidth) = LoomTokenizedView.line(string, font: font, color: color, maxWidth: maxWidth)
         let metrics = lineHeight(font)
         let baseline = metrics.baseline
         let size = NSSize(width: width, height: metrics.height)
         let full = padded(NSRect(origin: .zero, size: size)).size
         let pw = Int((full.width * scale).rounded()), ph = Int((full.height * scale).rounded())
-        guard pw > 0, ph > 0, let ctx = LoomRasterSpace.context(width: pw, height: ph) else { return (nil, size) }
+        guard pw > 0, ph > 0, let ctx = LoomRasterSpace.context(width: pw, height: ph) else {
+            return TitleRaster(image: nil, size: size, fittingWidth: nil, scale: scale)
+        }
         ctx.scaleBy(x: scale, y: scale)
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
@@ -265,15 +275,18 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         ctx.textMatrix = .identity
         ctx.textPosition = CGPoint(x: pad.left, y: pad.bottom + size.height - baseline)
         CTLineDraw(line, ctx)
-        return (ctx.makeImage(), size)
+        let image = ctx.makeImage()
+        let fittingWidth = image != nil && fullWidth <= maxWidth ? fullWidth : nil
+        return TitleRaster(image: image, size: size, fittingWidth: fittingWidth, scale: scale)
     }
 
     private var maxTokenWidth: CGFloat { bounds.width - 10 - LoomTokenizedView.tokenChrome }
 
     private func renderToken(_ t: TokenLayer) {
         let key = t.token.title
-        let image: (image: CGImage?, size: NSSize)
-        if let cached = titleCache[key] {
+        let scale = self.scale
+        let image: TitleRaster
+        if let cached = titleCache[key], cached.scale == scale {
             image = cached
         } else {
             image = LoomTokenizedView.lineImage(key, font: style.font, color: style.underSelectColor, maxWidth: maxTokenWidth, scale: scale)
@@ -572,8 +585,20 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
         if widthChanged {
+            let previous = titleCache
             titleCache.removeAll()
-            for t in tokenLayers { renderToken(t) }
+            let width = maxTokenWidth
+            let scale = self.scale
+            for layer in tokenLayers {
+                let title = layer.token.title
+                if titleCache[title] == nil, let index = previous.index(forKey: title), let minimum = previous[index].value.fittingWidth,
+                   minimum <= width, previous[index].value.scale == scale, layer.title.contentsScale == scale,
+                   previous[index].key.utf8.elementsEqual(title.utf8) {
+                    titleCache[title] = previous[index].value
+                } else {
+                    renderToken(layer)
+                }
+            }
             layoutContainer(animated: false)
         }
     }
