@@ -214,6 +214,46 @@ final class PathfindingTests: XCTestCase {
         XCTAssertTrue(LoomGridPathfinder.lineIsClear(width: 2, height: 2, blocked: open.cells, from: [0, 0], to: [1, 1]))
     }
 
+    func testGridHorizontalLineOfSightUsesOnlyItsInclusiveSpan() {
+        let map = grid([
+            "#####",
+            ".$.#.",
+            "#####",
+        ])
+        func clear(_ from: SIMD2<Int32>, _ to: SIMD2<Int32>) -> Bool {
+            LoomGridPathfinder.lineIsClear(width: map.width, height: map.height, blocked: map.cells, from: from, to: to)
+        }
+
+        XCTAssertTrue(clear([0, 1], [2, 1]))
+        XCTAssertTrue(clear([2, 1], [0, 1]))
+        XCTAssertFalse(clear([2, 1], [4, 1]))
+        XCTAssertFalse(clear([4, 1], [3, 1]))
+        XCTAssertFalse(clear([3, 1], [3, 1]))
+        XCTAssertTrue(clear([4, 1], [4, 1]))
+    }
+
+    func testGridVerticalLineOfSightUsesColumnStrideAndInclusiveEndpoints() {
+        let map = grid([
+            "##...#",
+            "##$###",
+            "##.###",
+            "######",
+        ])
+        func clear(_ from: SIMD2<Int32>, _ to: SIMD2<Int32>) -> Bool {
+            LoomGridPathfinder.lineIsClear(width: map.width, height: map.height, blocked: map.cells, from: from, to: to)
+        }
+
+        XCTAssertTrue(clear([2, 0], [2, 2]))
+        XCTAssertTrue(clear([2, 2], [2, 0]))
+        XCTAssertFalse(clear([2, 0], [2, 3]))
+        XCTAssertFalse(clear([2, 3], [2, 0]))
+        XCTAssertTrue(clear([2, 1], [2, 1]))
+        XCTAssertFalse(clear([2, 3], [2, 3]))
+        XCTAssertFalse(clear([2, -1], [2, 2]))
+        XCTAssertFalse(clear([2, 2], [2, 4]))
+        XCTAssertFalse(clear([6, 0], [6, 2]))
+    }
+
     func testGridMaxExpandedCutOff() {
         let cells = [UInt8](repeating: 0, count: 100 * 100)
         let finder = LoomGridPathfinder()

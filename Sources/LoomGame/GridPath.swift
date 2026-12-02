@@ -303,6 +303,18 @@ public final class LoomGridPathfinder {
             cx >= 0 && cx < width && cy >= 0 && cy < height && cells[cy * width + cx] != blockedValue
         }
         guard (0..<width).contains(endX), (0..<height).contains(endY), walkable(x, y) else { return false }
+        if y == endY {
+            let first = y * width + min(x, endX)
+            return memchr(cells + first, Int32(blockedValue), abs(endX - x) + 1) == nil
+        }
+        if x == endX {
+            let first = min(y, endY) * width + x
+            let last = max(y, endY) * width + x
+            for index in stride(from: first, through: last, by: width) {
+                if cells[index] == blockedValue { return false }
+            }
+            return true
+        }
         let dx = abs(endX - x), dy = abs(endY - y)
         let stepX = endX > x ? 1 : -1, stepY = endY > y ? 1 : -1
         var ix = 0, iy = 0
