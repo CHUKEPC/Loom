@@ -45,15 +45,21 @@ public final class LoomAudioClip {
     }
 
     public static func stereo(name: String, left: [Float], right: [Float]) -> LoomAudioClip {
-        let count = max(1, min(left.count, right.count))
-        let buffer = AVAudioPCMBuffer(pcmFormat: LoomAudioEngine.stereoFormat, frameCapacity: AVAudioFrameCount(count))!
-        buffer.frameLength = AVAudioFrameCount(count)
+        let count = min(left.count, right.count)
+        let frames = AVAudioFrameCount(max(1, count))
+        let buffer = AVAudioPCMBuffer(pcmFormat: LoomAudioEngine.stereoFormat, frameCapacity: frames)!
+        buffer.frameLength = frames
         let l = buffer.floatChannelData![0], r = buffer.floatChannelData![1]
-        l[0] = 0
-        r[0] = 0
-        for i in 0..<min(left.count, right.count) {
-            l[i] = left[i]
-            r[i] = right[i]
+        if count == 0 {
+            l[0] = 0
+            r[0] = 0
+        } else {
+            left.withUnsafeBufferPointer { src in
+                l.update(from: src.baseAddress!, count: count)
+            }
+            right.withUnsafeBufferPointer { src in
+                r.update(from: src.baseAddress!, count: count)
+            }
         }
         return LoomAudioClip(name: name, buffer: buffer, sourceRate: Int(LoomAudioEngine.sampleRate))
     }
@@ -107,10 +113,10 @@ public final class LoomAudioClip {
               let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(payload.frames)) else { return nil }
         source.frameLength = AVAudioFrameCount(payload.frames)
         payload.samples.withUnsafeBufferPointer { samples in
+            let channels = source.floatChannelData!
+            let base = samples.baseAddress!
             for c in 0..<payload.channels {
-                let out = source.floatChannelData![c]
-                let base = c * payload.frames
-                for i in 0..<payload.frames { out[i] = samples[base + i] }
+                channels[c].update(from: base + c * payload.frames, count: payload.frames)
             }
         }
         if Double(payload.sampleRate) == LoomAudioEngine.sampleRate { return source }
