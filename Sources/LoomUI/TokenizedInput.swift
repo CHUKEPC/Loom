@@ -268,7 +268,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         return (ctx.makeImage(), size)
     }
 
-    private var maxTokenWidth: CGFloat { bounds.width - 10 - 30 }
+    private var maxTokenWidth: CGFloat { bounds.width - 10 - LoomTokenizedView.tokenChrome }
 
     private func renderToken(_ t: TokenLayer) {
         let key = t.token.title
