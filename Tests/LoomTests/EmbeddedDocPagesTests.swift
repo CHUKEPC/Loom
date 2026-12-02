@@ -170,6 +170,19 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertNotNil(LoomDocs.lookup("search formatCurrency"))
     }
 
+    func testRankedSearchKeepsTyposWithinTheEditLimit() {
+        let index = LoomDocIndex([
+            LoomDocSection(id: "topic/flower", title: "Chrysanthemum", kind: "topic", text: "Chrysanthemum description."),
+            LoomDocSection(id: "topic/bounds", title: "Bounds", kind: "topic", text: "Bounds description.")
+        ])
+        for query in ["chrsanthemum", "chrysanxthemum", "chrxxanthemum", "chrysantheum", "boumd"] {
+            XCTAssertFalse(index.rank(query).isEmpty, query)
+        }
+        for query in ["chxxxanthemum", "boqmd"] {
+            XCTAssertTrue(index.rank(query).isEmpty, query)
+        }
+    }
+
     func testRankedSearchFindsSectionsByMeaningAndReadsThemInBoundedParts() throws {
         let cases: [(String, String)] = [
             ("how to animate a list row", "animation"), ("keep scroll position at the bottom of a chat", "ScrollView"),
