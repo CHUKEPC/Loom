@@ -54,6 +54,34 @@ final class PluginTests: XCTestCase {
         }
     }
 
+    func testLayerParticlesUpdateColorWhenAHiddenSlotIsReused() throws {
+        let particles = P2Particles(limit: 4)
+        let renderer = P2LayerParticleRenderer()
+        let size = CGSize(width: 100, height: 100)
+        func spawn(_ count: Int, _ rgb: UInt32) {
+            particles.spawn(count, colors: [rgb], random: { 0.1 }) { _ in (50, 50, 0, 0) }
+            renderer.draw(particles, size: size, scale: 1)
+        }
+
+        spawn(2, 0xFF0000)
+        let layers = try XCTUnwrap(renderer.layer.sublayers)
+        XCTAssertEqual(layers[0].backgroundColor?.components, [1, 0, 0, 1])
+        XCTAssertEqual(layers[1].backgroundColor?.components, [1, 0, 0, 1])
+        particles.clear()
+        renderer.draw(particles, size: size, scale: 1)
+        XCTAssertTrue(layers[0].isHidden)
+
+        spawn(1, 0x0000FF)
+        XCTAssertFalse(layers[0].isHidden)
+        XCTAssertTrue(layers[1].isHidden)
+        XCTAssertEqual(layers[0].backgroundColor?.components, [0, 0, 1, 1])
+        particles.step(2.1, gravity: .zero, floor: nil)
+        renderer.draw(particles, size: size, scale: 1)
+        let fading = try XCTUnwrap(layers[0].backgroundColor)
+        XCTAssertLessThan(fading.alpha, 1)
+        XCTAssertGreaterThan(fading.alpha, 0)
+    }
+
     func testDocumentsWithoutPhysicsGetNoPlugin() throws {
         let v = try view("VStack { Text(\"a\"); Rect().frame(width: 10, height: 10) }")
         XCTAssertNil(v.plugin(LoomPhysicsPlugin.self))

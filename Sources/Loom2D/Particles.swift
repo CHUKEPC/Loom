@@ -287,7 +287,12 @@ final class P2LayerParticleRenderer: P2ParticleRenderer {
     static let maxLayers = 300
     let layer = CALayer()
     let drawableWaitMs: Double = 0
-    var pool: [CALayer] = []
+    private struct LayerSlot {
+        let layer: CALayer
+        var shownColor: UInt32?
+    }
+
+    private var pool: [LayerSlot] = []
 
     init() {
         layer.zPosition = 1000
@@ -299,10 +304,10 @@ final class P2LayerParticleRenderer: P2ParticleRenderer {
             let l = CALayer()
             l.actions = ["position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
             layer.addSublayer(l)
-            pool.append(l)
+            pool.append(LayerSlot(layer: l))
         }
         for i in 0..<pool.count {
-            let l = pool[i]
+            let l = pool[i].layer
             guard i < n else {
                 l.isHidden = true
                 continue
@@ -314,9 +319,12 @@ final class P2LayerParticleRenderer: P2ParticleRenderer {
             l.position = CGPoint(x: CGFloat(p.px), y: CGFloat(p.py))
             l.transform = CATransform3DMakeRotation(CGFloat(atan2(p.axy, p.axx)), 0, 0, 1)
             l.cornerRadius = particles.shape[i] == 1 ? hw : 0
-            let a = CGFloat(p.color >> 24) / 255
-            let scale: CGFloat = a > 0 ? 1 / (a * 255) : 0
-            l.backgroundColor = CGColor.loomSRGB(red: CGFloat(p.color & 0xFF) * scale, green: CGFloat(p.color >> 8 & 0xFF) * scale, blue: CGFloat(p.color >> 16 & 0xFF) * scale, alpha: a)
+            if pool[i].shownColor != p.color {
+                let a = CGFloat(p.color >> 24) / 255
+                let scale: CGFloat = a > 0 ? 1 / (a * 255) : 0
+                l.backgroundColor = CGColor.loomSRGB(red: CGFloat(p.color & 0xFF) * scale, green: CGFloat(p.color >> 8 & 0xFF) * scale, blue: CGFloat(p.color >> 16 & 0xFF) * scale, alpha: a)
+                pool[i].shownColor = p.color
+            }
         }
     }
 }
