@@ -142,6 +142,31 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(simd_length(q), 1, accuracy: 1e-4)
     }
 
+    func testCappedAnimationSamplingSkipsSourceKeys() throws {
+        var w = triangleWriter()
+        let input = w.floats((0 ... 12).map(Float.init), type: "SCALAR")
+        let positions = w.floats((0 ... 12).flatMap { [Float($0), 0, 0] }, type: "VEC3")
+        let scaleTimes = w.floats([2, 6, 10], type: "SCALAR")
+        let scales = w.floats([1, 1, 1, 2, 2, 2, 3, 3, 3], type: "VEC3")
+        w.animations = [[
+            "samplers": [
+                ["input": input, "output": positions, "interpolation": "LINEAR"],
+                ["input": scaleTimes, "output": scales, "interpolation": "STEP"],
+            ],
+            "channels": [
+                ["sampler": 0, "target": ["node": 0, "path": "translation"]],
+                ["sampler": 1, "target": ["node": 0, "path": "scale"]],
+            ],
+        ]]
+        var options = GLTFImportOptions.standard
+        options.limits.maxKeyframesPerTrack = 4
+        let payload = try GLTFImporter.payload(from: w.glb(), options: options)
+        let track = try XCTUnwrap(payload.animations.first?.tracks.first)
+        XCTAssertEqual(track.times, [0, 4, 8, 12])
+        XCTAssertEqual(track.translations, [0, 0, 0, 4, 0, 0, 8, 0, 0, 12, 0, 0])
+        XCTAssertEqual(track.scales, [1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3])
+    }
+
     func testTriangleStripFanAndUnindexed() throws {
         let strip = try GLTFImporter.payload(from: triangleWriter(mode: 5, indices: [0, 1, 2, 3]).glb())
         XCTAssertEqual(strip.meshes[0].indices, [0, 1, 2, 2, 1, 3])

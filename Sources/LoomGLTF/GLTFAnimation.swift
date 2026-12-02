@@ -146,22 +146,25 @@ struct GLTFAnimationSet {
                 var scales: [Float] = []
                 if let s = samplers[0] {
                     translations.reserveCapacity(times.count * 3)
+                    var lowerKey = 0
                     for t in times {
-                        let v = GLTFAnimationSet.sample(s, at: t)
+                        let v = GLTFAnimationSet.sampleAscending(s, at: t, lowerKey: &lowerKey)
                         translations.append(v.x); translations.append(v.y); translations.append(v.z)
                     }
                 }
                 if let s = samplers[1] {
                     rotations.reserveCapacity(times.count * 4)
+                    var lowerKey = 0
                     for t in times {
-                        let v = GLTFMath.normalized(GLTFAnimationSet.sample(s, at: t))
+                        let v = GLTFMath.normalized(GLTFAnimationSet.sampleAscending(s, at: t, lowerKey: &lowerKey))
                         rotations.append(v.x); rotations.append(v.y); rotations.append(v.z); rotations.append(v.w)
                     }
                 }
                 if let s = samplers[2] {
                     scales.reserveCapacity(times.count * 3)
+                    var lowerKey = 0
                     for t in times {
-                        let v = GLTFAnimationSet.sample(s, at: t)
+                        let v = GLTFAnimationSet.sampleAscending(s, at: t, lowerKey: &lowerKey)
                         scales.append(v.x); scales.append(v.y); scales.append(v.z)
                     }
                 }
@@ -223,7 +226,7 @@ struct GLTFAnimationSet {
         return unique
     }
 
-    static func sample(_ s: GLTFSamplerData, at t: Float) -> GF4 {
+    private static func sampleAscending(_ s: GLTFSamplerData, at t: Float, lowerKey: inout Int) -> GF4 {
         let n = s.times.count
         let c = s.comps
         let cubic = s.interpolation == .cubic
@@ -237,11 +240,20 @@ struct GLTFAnimationSet {
         }
         if n == 1 || t <= s.times[0] { return value(0) }
         if t >= s.times[n - 1] { return value(n - 1) }
-        var lo = 0, hi = n - 1
-        while lo + 1 < hi {
-            let mid = (lo + hi) >> 1
-            if s.times[mid] <= t { lo = mid } else { hi = mid }
+        var lo = lowerKey
+        var hi = lo + 1
+        if s.times[hi] <= t {
+            lo = hi
+            hi = lo + 1
+            if s.times[hi] <= t {
+                hi = n - 1
+                while lo + 1 < hi {
+                    let mid = (lo + hi) >> 1
+                    if s.times[mid] <= t { lo = mid } else { hi = mid }
+                }
+            }
         }
+        lowerKey = lo
         let span = s.times[hi] - s.times[lo]
         let u = span > 1e-9 ? min(1, max(0, (t - s.times[lo]) / span)) : 0
         switch s.interpolation {
