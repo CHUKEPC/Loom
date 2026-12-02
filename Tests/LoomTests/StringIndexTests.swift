@@ -30,6 +30,15 @@ final class StringIndexTests: XCTestCase {
         """), .list([.string("Fox")]))
     }
 
+    func testIndexOfStreamsWholeCharactersFromTheRequestedOffset() throws {
+        XCTAssertEqual(try values("""
+        [indexOf("👩🏽‍💻e\u{301}é", "é", 1), indexOf("👩🏽‍💻e\u{301}é", "e\u{301}", 2),
+         indexOf("👩🏽‍💻", "💻"), indexOf("a👩🏽‍💻b", "", 3), indexOf("a👩🏽‍💻b", "", 4),
+         indexOf("a👩🏽‍💻b", "b", 3), indexOf("abababa", "ababa", 1),
+         indexOf("a\r\nb", "b"), indexOf("a\r\nb", "\n"), indexOf("K", "K")]
+        """), [.int(1), .int(2), .int(-1), .int(3), .int(-1), .int(-1), .int(2), .int(2), .int(-1), .int(0)])
+    }
+
     func testContainsOfAnEmptyStringIsTrue() throws {
         XCTAssertEqual(try values("[contains(\"abc\", \"\"), contains(\"\", \"\"), contains(\"abc\", \"bc\"), contains(\"abc\", \"x\"), contains([1], 2)]"),
                        .list([.bool(true), .bool(true), .bool(true), .bool(false), .bool(false)]))
