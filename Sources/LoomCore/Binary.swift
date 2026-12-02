@@ -431,9 +431,9 @@ extension Document {
         out.u8(UInt8(written >> 8))
         out.uint(body.stringList.count)
         for s in body.stringList {
-            let u = Array(s.utf8)
-            out.uint(u.count)
-            out.bytes += u
+            let utf8 = s.utf8
+            out.uint(utf8.count)
+            out.bytes.append(contentsOf: utf8)
         }
         if written >= 6 {
             out.uint(body.shapeKeyIndices.count)
