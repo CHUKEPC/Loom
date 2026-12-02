@@ -27,13 +27,24 @@ enum DemoArtifacts {
         guard let actual = rgba(current), let expected = rgba(golden) else { throw LoomToolError("Unable to read snapshot pixels") }
         var changed = 0
         var maximum = 0
-        for pixel in stride(from: 0, to: actual.count, by: 4) {
-            var delta = 0
-            for channel in pixel..<(pixel + 4) {
-                delta = max(delta, abs(Int(actual[channel]) - Int(expected[channel])))
+        let blockBytes = 16_384
+        for start in stride(from: 0, to: actual.count, by: blockBytes) {
+            let end = min(start + blockBytes, actual.count)
+            let currentBlock = actual[start..<end]
+            let goldenBlock = expected[start..<end]
+            if currentBlock == goldenBlock { continue }
+
+            let currentPixels = Array(currentBlock)
+            let goldenPixels = Array(goldenBlock)
+            for pixel in stride(from: 0, to: currentPixels.count, by: 4) {
+                let red = abs(Int(currentPixels[pixel]) - Int(goldenPixels[pixel]))
+                let green = abs(Int(currentPixels[pixel + 1]) - Int(goldenPixels[pixel + 1]))
+                let blue = abs(Int(currentPixels[pixel + 2]) - Int(goldenPixels[pixel + 2]))
+                let alpha = abs(Int(currentPixels[pixel + 3]) - Int(goldenPixels[pixel + 3]))
+                let delta = max(max(red, green), max(blue, alpha))
+                if delta > 0 { changed += 1 }
+                maximum = max(maximum, delta)
             }
-            if delta > 0 { changed += 1 }
-            maximum = max(maximum, delta)
         }
         return PixelDifference(count: changed, total: actual.count / 4, maximum: maximum)
     }

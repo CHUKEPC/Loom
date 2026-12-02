@@ -31,7 +31,7 @@ The browser lives in `Sources/LoomTools/Gallery/`; a host opens it from its deve
 
 The locale control uses the host’s translations where available. RTL sets native layout direction and the example switches its leading and trailing content explicitly. Other Loom documents can adapt their content with a `loomDemoRTL` Boolean state slot. The raster-scale control changes the preview’s layout and raster scale and the pixel dimensions of snapshots.
 
-Snapshot comparison covers the Loom preview’s rendered layers. GPU-only and hosted surfaces may need a window capture. Recordings capture identified taps, scrolling, supported keys, and edits to identified nonsecure bound fields. They replay the interaction sequence from its recorded state. Timing-dependent workflows may need explicit scenario data and `advance()` in the exported test.
+Snapshot comparison covers the Loom preview’s rendered layers. It skips pixel blocks that already match and reports the number of differing pixels and the largest channel difference. GPU-only and hosted surfaces may need a window capture. Recordings capture identified taps, scrolling, supported keys, and edits to identified nonsecure bound fields. They replay the interaction sequence from its recorded state. Timing-dependent workflows may need explicit scenario data and `advance()` in the exported test.
 
 ## Page switching
 
