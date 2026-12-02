@@ -100,6 +100,8 @@ Engine functions: `time.sleep(ms)` (async, `public`, resolves to `true`; `ms` is
 - A late `reply` or `fail` after cancellation, timeout or deallocation is dropped. Call tokens and timeout timers never retain the runtime or any element.
 - Await and action loops compile to continuation actions (binary format 7; groups need format 8). Documents without them keep their previous format and bytes. The decoder validates every function, expression, action and local index, at most 16 arguments and 255 locals.
 
+The compiler interns action blocks in declaration order. On larger screens it uses an index and includes completed continuations in each lookup, so repeated blocks keep their first action index.
+
 ## Limits
 
 | Limit | `.untrusted` | `.user` | `.app` |
