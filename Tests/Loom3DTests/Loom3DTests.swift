@@ -203,6 +203,45 @@ final class Loom3DTests: XCTestCase {
         XCTAssertEqual(hit?.point.y ?? 0, 1, accuracy: 1e-4)
     }
 
+    func testNavigationQueriesFollowFlagTransformAndSceneChanges() throws {
+        let v = try view("""
+        import g3d
+        state active = false
+        state visible = true
+        state x = 0
+        Scene3D(shadows: false) {
+            if visible {
+                Mesh(.box).size([2, 1, 2]).position([x, -0.5, 0]).navmesh(active)
+            }
+            Mesh(.sphere).position([8, 1, 0])
+        }.frame(width: 320, height: 240)
+        """)
+        XCTAssertNotNil(v.plugin(LoomScenePlugin.self))
+        let nearest = try XCTUnwrap(LoomStandardLibrary.scopedPluginQueries["g3d.navNearest"])
+        func query(_ x: Int) -> Value { nearest([.int(x), .int(2), .int(0)], v) }
+        XCTAssertEqual(query(0), .null)
+
+        v.runtime.set("active", .bool(true))
+        v.updateNow()
+        XCTAssertEqual(query(0).asList?.compactMap(\.asDouble), [0, 0, 0])
+
+        v.runtime.set("x", .int(10))
+        v.updateNow()
+        XCTAssertEqual(query(10).asList?.compactMap(\.asDouble), [10, 0, 0])
+
+        v.runtime.set("active", .bool(false))
+        v.updateNow()
+        XCTAssertEqual(query(10), .null)
+
+        v.runtime.set("active", .bool(true))
+        v.updateNow()
+        XCTAssertEqual(query(10).asList?.compactMap(\.asDouble), [10, 0, 0])
+
+        v.runtime.set("visible", .bool(false))
+        v.updateNow()
+        XCTAssertEqual(query(10), .null)
+    }
+
     func testTweensFollowTheAnimationModifier() throws {
         let v = try view("""
         state x = 0

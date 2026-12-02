@@ -215,7 +215,10 @@ public struct SceneLimits {
 }
 
 public final class Scene3DModel {
-    public internal(set) var nodes: [Node3D] = []
+    public internal(set) var nodes: [Node3D] = [] {
+        didSet { cachedNavigationNodes = nil }
+    }
+    private var cachedNavigationNodes: [Node3D]?
     var batches: [Batch] = []
     var batchIndex: [BatchKey: Int] = [:]
     var terrains: [Node3D] = []
@@ -578,7 +581,11 @@ public final class Scene3DModel {
         n.castShadow = r["castShadow"]?.isTruthy ?? true
         n.receiveShadow = r["receiveShadow"]?.isTruthy ?? true
         n.visible = r["visible"]?.isTruthy ?? true
-        n.navmesh = r["navmesh"]?.isTruthy ?? false
+        let navmesh = r["navmesh"]?.isTruthy ?? false
+        if n.navmesh != navmesh {
+            n.navmesh = navmesh
+            cachedNavigationNodes = nil
+        }
         n.tag = r["tag"]?.asString.map { tagId($0) } ?? -1
         if n.kind == .light {
             switch r["light"]?.asString {
@@ -971,6 +978,13 @@ public final class Scene3DModel {
         moving = anyMoving
         tweening = anyTween
         animatingModels = anyModelAnim
+    }
+
+    func navigationNodes() -> [Node3D] {
+        if let cachedNavigationNodes { return cachedNavigationNodes }
+        let result = nodes.filter { $0.navmesh }
+        cachedNavigationNodes = result
+        return result
     }
 
     public func node(_ id: String) -> Node3D? {
