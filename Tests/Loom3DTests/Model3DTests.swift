@@ -96,6 +96,26 @@ final class Model3DTests: XCTestCase {
         )
     }
 
+    func testEncodedAndDirectModelLoadsHonorTheSameLimits() throws {
+        let payload = twoBonePayload()
+        let encoded = payload.encoded()
+        let directlyLoaded = try Model3DAsset(id: "fixture", payload: payload)
+        let decoded = try Model3DAsset(id: "fixture", data: encoded)
+        XCTAssertEqual(decoded.lo, directlyLoaded.lo)
+        XCTAssertEqual(decoded.hi, directlyLoaded.hi)
+        XCTAssertEqual(decoded.totalTriangles, directlyLoaded.totalTriangles)
+        XCTAssertEqual(decoded.clips.map(\.name), directlyLoaded.clips.map(\.name))
+
+        var limits = ModelPreviewLimits.standard
+        limits.maxVertices = 2
+        XCTAssertThrowsError(try Model3DAsset(id: "fixture", payload: payload, limits: limits)) {
+            XCTAssertEqual($0 as? ModelPreviewPayloadError, .limitExceeded)
+        }
+        XCTAssertThrowsError(try Model3DAsset(id: "fixture", data: encoded, limits: limits)) {
+            XCTAssertEqual($0 as? ModelPreviewPayloadError, .limitExceeded)
+        }
+    }
+
     func testSkinningMathRigidTwoBoneElbowAndFourJointWeights() throws {
         let asset = try Model3DAsset(id: "two_bone", payload: twoBonePayload(), limits: .standard)
         let player = AnimationPlayer3D(asset: asset)

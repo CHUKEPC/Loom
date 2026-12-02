@@ -329,8 +329,12 @@ public final class Model3DAsset {
     public let totalTriangles: Int
     public let byteCost: Int
 
-    public init(id: String, payload: ModelPreviewPayload, limits: ModelPreviewLimits = .standard) throws {
+    public convenience init(id: String, payload: ModelPreviewPayload, limits: ModelPreviewLimits = .standard) throws {
         try payload.validate(limits: limits)
+        try self.init(id: id, validatedPayload: payload)
+    }
+
+    private init(id: String, validatedPayload payload: ModelPreviewPayload) throws {
         guard payload.meshes.allSatisfy({ mesh in mesh.positions.allSatisfy { abs($0) <= ModelPreviewPayload.maxPositionMagnitude } }) else {
             throw ModelPreviewPayloadError.limitExceeded
         }
@@ -440,7 +444,7 @@ public final class Model3DAsset {
 
     public convenience init(id: String, data: Data, limits: ModelPreviewLimits = .standard) throws {
         let payload = try ModelPreviewPayload.decode(data, limits: limits)
-        try self.init(id: id, payload: payload, limits: limits)
+        try self.init(id: id, validatedPayload: payload)
     }
 
     public func material(at index: Int) -> ModelMaterial3D {
