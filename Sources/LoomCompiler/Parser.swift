@@ -49,6 +49,8 @@ struct Parser {
 
     mutating func file() throws -> FileAST {
         var f = FileAST()
+        var handlerNames: Set<String> = []
+        var functionNames: Set<String> = []
         while tok.kind != .eof {
             if isIdent("export"), case let .ident(kw) = tokens[min(p + 1, tokens.count - 1)].kind,
                ["type", "enum", "func", "async", "component", "let"].contains(kw) {
@@ -57,9 +59,9 @@ struct Parser {
             }
             if isIdent("exclusive"), case let .ident(kw) = tokens[min(p + 1, tokens.count - 1)].kind, kw == "on", case .ident = tokens[min(p + 2, tokens.count - 1)].kind, isSymbol("(", at: 3) || isSymbol("{", at: 3) {
                 next()
-                try parseHandler(&f, exclusive: true)
+                try parseHandler(&f, names: &handlerNames, exclusive: true)
             } else if isIdent("on"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("(", at: 2) || isSymbol("{", at: 2) {
-                try parseHandler(&f, exclusive: false)
+                try parseHandler(&f, names: &handlerNames, exclusive: false)
             } else if isIdent("meta"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("=", at: 2) {
                 next()
                 let l = loc
@@ -77,9 +79,9 @@ struct Parser {
                 if isEnum { enumNames.insert(name) }
             } else if isIdent("async"), case let .ident(kw) = tokens[min(p + 1, tokens.count - 1)].kind, kw == "func", case .ident = tokens[min(p + 2, tokens.count - 1)].kind, isSymbol("(", at: 3) {
                 next()
-                try parseFunc(&f, forceAsync: true)
+                try parseFunc(&f, names: &functionNames, forceAsync: true)
             } else if isIdent("func"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("(", at: 2) || isSymbol("<", at: 2) {
-                try parseFunc(&f, forceAsync: false)
+                try parseFunc(&f, names: &functionNames, forceAsync: false)
             } else if isIdent("voxels"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("(", at: 2) {
                 next()
                 let l = loc
@@ -190,7 +192,7 @@ struct Parser {
         return f
     }
 
-    mutating func parseHandler(_ f: inout FileAST, exclusive: Bool) throws {
+    mutating func parseHandler(_ f: inout FileAST, names: inout Set<String>, exclusive: Bool) throws {
         next()
         let l = loc
         let name = try ident()
@@ -203,11 +205,11 @@ struct Parser {
             }
             next()
         }
-        guard !f.handlers.contains(where: { $0.name == name }) else { throw error("duplicate handler \(name)") }
+        guard names.insert(name).inserted else { throw error("duplicate handler \(name)") }
         f.handlers.append((name, params, try actionBlock(), exclusive, l))
     }
 
-    mutating func parseFunc(_ f: inout FileAST, forceAsync: Bool) throws {
+    mutating func parseFunc(_ f: inout FileAST, names: inout Set<String>, forceAsync: Bool) throws {
         next()
         let l = loc
         let name = try ident()
@@ -236,7 +238,7 @@ struct Parser {
         let result: LoomType?
         if isSymbol("->") { next(); result = try typeName() } else { result = nil }
         if !annotations.isEmpty || result != nil || !generics.isEmpty { f.functionTypes[name] = FunctionTypes(parameters: annotations, result: result, generics: generics) }
-        guard !f.functions.contains(where: { $0.name == name }), f.actionFunctions[name] == nil else { throw error("duplicate func \(name)") }
+        guard names.insert(name).inserted else { throw error("duplicate func \(name)") }
         guard params.count <= 16 else { throw error("func \(name) takes at most 16 parameters") }
         if forceAsync {
             f.actionFunctions[name] = ActionFuncAST(name: name, params: params, body: try actionBlock(), isAsync: true, loc: l)

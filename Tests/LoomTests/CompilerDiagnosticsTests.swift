@@ -49,6 +49,35 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertNil(compileError("func f(x) { x + 1 }\nfunc g(x) {\n    let y = x * 2\n    return y\n}\nText(\"\\(f(1)) \\(g(2))\")"))
     }
 
+    func testDuplicateHandlersAndFunctionsKeepTheirNamespacesAndLocations() throws {
+        let pure = "func calculate(value) { value + 1 }"
+        let action = "func calculate() { count = count + 1 }"
+        let asynchronous = "async func calculate() { emit done() }"
+        let regularHandler = "on select() { count = count + 1 }"
+        let exclusiveHandler = "exclusive on select() { count = count + 3 }"
+        let cases = [
+            (pure, pure, "duplicate func calculate", 23),
+            (action, pure, "duplicate func calculate", 23),
+            (pure, asynchronous, "duplicate func calculate", 24),
+            (regularHandler, exclusiveHandler, "duplicate handler select", 23)
+        ]
+        for (first, duplicate, message, column) in cases {
+            let error = try XCTUnwrap(compileError("state count = 0\n\(first)\n\(duplicate)\nText(\"OK\")"))
+            XCTAssertEqual(error.message, message)
+            XCTAssertEqual(error.line, 3)
+            XCTAssertEqual(error.column, column)
+        }
+        let document = try LoomCompiler.compile("""
+        state count = 0
+        func calculate(value) { value + 3 }
+        on calculate(value) { count = calculate(value) }
+        Text("OK")
+        """)
+        let runtime = LoomRuntime(document: document)
+        XCTAssertTrue(runtime.handle("calculate", [.int(5)]))
+        XCTAssertEqual(runtime.value(of: "count"), .int(8))
+    }
+
     func testStateInitialiserOverTheFoldBudgetIsAnError() {
         let error = compileError("""
         state small = map(range(3), i => ["id": i])
