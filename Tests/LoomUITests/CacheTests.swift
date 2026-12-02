@@ -48,6 +48,29 @@ final class CacheTests: XCTestCase {
         XCTAssertEqual(cache.bytes, one)
     }
 
+    func testPurgeReleasesCachedAnimationImages() throws {
+        let color = CGColor(gray: 0.5, alpha: 1)
+        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: 24, height: 24, scale: 2)
+        let colors: [[Float]] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]]
+        let size = CGSize(width: 16, height: 12)
+        func images() throws -> [CGImage] {
+            let spinner = try XCTUnwrap(SpinnerLayer.frames(key, color: color))
+            let still = try XCTUnwrap(LoomWallpaperGradient.still(size: size, colors: colors, phase: 0))
+            let transition = LoomWallpaperGradient.morph(size: size, colors: colors, from: 0, to: 1, duration: 0.5)
+            XCTAssertFalse(transition.isEmpty)
+            return spinner + [still] + transition
+        }
+        let first = try images()
+        XCTAssertTrue(zip(first, try images()).allSatisfy { $0 === $1 })
+        LoomCaches.purge()
+        let rebuilt = try images()
+        XCTAssertEqual(first.count, rebuilt.count)
+        for (original, new) in zip(first, rebuilt) {
+            XCTAssertFalse(original === new)
+            XCTAssertEqual(original.dataProvider?.data as Data?, new.dataProvider?.data as Data?)
+        }
+    }
+
     func testPurgeEmptiesSharedCaches() {
         ImageLayer.cache.set("x", image(8, 8))
         LoomCaches.purge()

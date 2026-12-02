@@ -109,6 +109,8 @@ public enum LoomCaches {
         FlatImageKey.cache.removeAll()
         LoomImagePipeline.purge()
         LoomVectorRender.cache.removeAll()
+        SpinnerLayer.purgeFrames()
+        LoomWallpaperGradient.purgeImages()
         FireTimerPainter.masks.removeAll()
     }
 
