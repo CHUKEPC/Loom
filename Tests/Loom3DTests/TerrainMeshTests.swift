@@ -166,6 +166,24 @@ final class TerrainMeshTests: XCTestCase {
         for j in 0...32 { XCTAssertEqual(left.vertices[j * 33 + 32], right.vertices[j * 33]) }
     }
 
+    func testSmoothTileHaloClampsAtEveryEdgeOfThinTerrain() {
+        for (width, depth) in [(1, 37), (37, 1)] {
+            let terrain = TerrainGrid(LoomRecord([
+                "size": .list([.int(width), .int(depth)]),
+                "height": .record(LoomRecord(["case": .string("noise"), "seed": .int(93)])),
+            ]), trust: .app)
+            for index in 0..<(terrain.chunksX * terrain.chunksZ) {
+                let tile = TerrainTile(terrain, chunk: index)
+                for j in (tile.z.lowerBound - 1)...(tile.z.upperBound + 1) {
+                    for i in (tile.x.lowerBound - 1)...(tile.x.upperBound + 1) {
+                        let corner = terrain.sample(min(max(i, 0), width), min(max(j, 0), depth))
+                        XCTAssertEqual(tile.height(i, j).bitPattern, corner.bitPattern)
+                    }
+                }
+            }
+        }
+    }
+
     func testTrustAndNonFiniteRuntimeValues() {
         for trust in LoomTrust.allCases {
             let g = TerrainGrid(LoomRecord(["size": .list([.double(1e300), .int(-5)]), "cell": .double(.nan), "step": .double(-1),

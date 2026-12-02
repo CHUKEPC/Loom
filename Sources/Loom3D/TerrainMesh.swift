@@ -16,9 +16,21 @@ struct TerrainTile {
         stride = x.count + 3
         var samples: [Float] = []
         samples.reserveCapacity(stride * (z.count + 3))
-        for j in (back - 1)...(z.upperBound + 1) {
-            for i in (left - 1)...(x.upperBound + 1) {
-                samples.append(grid.sample(min(max(i, 0), grid.width), min(max(j, 0), grid.depth)))
+        if grid.blocks {
+            for j in (back - 1)...(z.upperBound + 1) {
+                for i in (left - 1)...(x.upperBound + 1) {
+                    samples.append(grid.sample(min(max(i, 0), grid.width), min(max(j, 0), grid.depth)))
+                }
+            }
+        } else {
+            let heights = grid.samples!.heights
+            let first = max(0, left - 1)
+            let last = min(grid.width, x.upperBound + 1)
+            for j in (back - 1)...(z.upperBound + 1) {
+                let row = min(max(j, 0), grid.depth) * (grid.width + 1)
+                if left == 0 { samples.append(heights[row]) }
+                samples.append(contentsOf: heights[(row + first)...(row + last)])
+                if x.upperBound == grid.width { samples.append(heights[row + grid.width]) }
             }
         }
         halo = samples
