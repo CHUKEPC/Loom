@@ -12,7 +12,7 @@ Document ──LoomRuntime──▶ Element tree ──LayoutEngine──▶ fra
               ▲ state slots, actions                                   (LoomView hosts)
 ```
 
-- **Compile.** `LoomCompiler.compile(source, prelude:, libraries:, trust:)` parses the language, inlines components, resolves module imports and checks every library call against the document's trust. The result is a `Document`: a tree of nodes with props, an expression table and action bytecode.
+- **Compile.** `LoomCompiler.compile(source, prelude:, libraries:, trust:)` parses the language, inlines components, resolves module imports and checks every library call against the document's trust. The result is a `Document`: a tree of nodes with props, an expression table and action bytecode. Literal properties are folded directly. Dynamic properties reuse the emitted instructions when fold analysis found a runtime dependency before evaluation and produced no new helper expressions.
 - **Encode and decode.** `document.encoded()` writes the compact binary `.loomb`; `Document(data:limits:)` reads it back and validates every index, jump target, depth and size against `DecodeLimits`. The binary holds no native code, only data the runtime interprets.
 - **Run.** `LoomRuntime` holds the state slots, evaluates expressions with dependency tracking, runs actions and handlers, and builds the `Element` tree, including lazy rows.
 - **Lay out and render.** `LayoutEngine` computes frames; `Renderer` maps elements to Core Animation layers. `LoomView` (an `NSView`) hosts the result and owns input, scrolling, native controls and accessibility.

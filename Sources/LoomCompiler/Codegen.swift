@@ -1894,7 +1894,12 @@ struct Codegen {
     }
 
     mutating func propValue(_ e: ExprAST, _ scope: Scope) throws -> PropValue {
-        if let c = try constant(e, scope) { return .constant(c) }
+        let expressionCount = exprs.count
+        var code: [Instr] = []
+        if let value = try constant(e, scope, &code) { return .constant(value) }
+        if !foldExceeded, exprs.count == expressionCount, code.count <= 4096 {
+            return .expr(internExpr(code))
+        }
         return .expr(try exprRef(e, scope))
     }
 
@@ -1908,6 +1913,10 @@ struct Codegen {
             try emit(e, scope, &code)
         }
         guard code.count <= 4096 else { throw error("expression too long", nil) }
+        return internExpr(code)
+    }
+
+    private mutating func internExpr(_ code: [Instr]) -> Int32 {
         let ex = Expr(code: code)
         if let i = exprIndex[ex] { return i }
         exprs.append(ex)
@@ -1934,6 +1943,14 @@ struct Codegen {
 
     mutating func constant(_ e: ExprAST, _ scope: Scope) throws -> Value? {
         var code: [Instr] = []
+        return try constant(e, scope, &code)
+    }
+
+    private mutating func constant(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws -> Value? {
+        if case let .literal(value) = e {
+            foldExceeded = false
+            return value
+        }
         try emit(e, scope, &code)
         foldExceeded = false
         for i in code {
