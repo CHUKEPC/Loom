@@ -693,8 +693,7 @@ public final class AnimationPlayer3D {
         }
         let rawNext = prev + delta
         if loop {
-            var wrapped = rawNext.truncatingRemainder(dividingBy: dur)
-            if wrapped < 0 { wrapped += dur }
+            let wrapped = Self.wrappedTime(rawNext, duration: dur)
             collectEvents(clip: clip, from: prev, to: rawNext, duration: dur, looped: true)
             time = wrapped
         } else {
@@ -725,6 +724,7 @@ public final class AnimationPlayer3D {
     }
 
     private func collectEvents(clip: AnimationClip3D, from: Float, to: Float, duration: Float, looped: Bool) {
+        guard !clip.events.isEmpty || !customEvents.isEmpty else { return }
         let check: (Float) -> Bool
         if to >= from {
             if looped && to >= duration {
@@ -770,12 +770,14 @@ public final class AnimationPlayer3D {
 
     private static func clampOrWrap(_ value: Float, duration: Float, loop: Bool) -> Float {
         guard duration > 1e-6 else { return 0 }
-        if loop {
-            var w = value.truncatingRemainder(dividingBy: duration)
-            if w < 0 { w += duration }
-            return w
-        }
+        if loop { return wrappedTime(value, duration: duration) }
         return max(0, min(duration, value))
+    }
+
+    private static func wrappedTime(_ value: Float, duration: Float) -> Float {
+        if value >= 0 && value < duration { return value }
+        let remainder = value.truncatingRemainder(dividingBy: duration)
+        return remainder < 0 ? remainder + duration : remainder
     }
 
     public func ensureEvaluated() {

@@ -186,6 +186,23 @@ final class Model3DTests: XCTestCase {
         XCTAssertEqual(player.time, 0, accuracy: 1e-4)
     }
 
+    func testLoopingClipWithOnlyCustomEventsEmitsAcrossWrap() throws {
+        let asset = try Model3DAsset(id: "fixture", payload: DemoCharacter3D.payload())
+        let player = AnimationPlayer3D(asset: asset)
+        player.setCustomEvents(["": [AnimationEvent3D(time: 0.125, name: "marker")]])
+        player.play(clip: "idle", loop: true)
+        player.advance(dt: 0.25)
+        XCTAssertEqual(player.time, 0.25)
+        XCTAssertEqual(player.pendingEvents.map(\.name), ["marker"])
+
+        player.pendingEvents.removeAll()
+        player.setTime(1.375)
+        player.advance(dt: 0.25)
+        XCTAssertEqual(player.time, 0.125)
+        XCTAssertEqual(player.pendingEvents.map(\.name), ["marker"])
+        XCTAssertEqual(player.pendingEvents.map(\.clip), ["idle"])
+    }
+
     func testCrossFadeBlendingAndMidBlendInterruption() throws {
         let asset = try Model3DAsset(id: "two_bone", payload: twoBonePayload(), limits: .standard)
         let player = AnimationPlayer3D(asset: asset)
