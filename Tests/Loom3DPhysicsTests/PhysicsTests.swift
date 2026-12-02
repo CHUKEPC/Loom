@@ -558,6 +558,25 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertNil(w.rayCastClosest(from: V3(0, 5, 0), to: V3(0, 9, 0)))
     }
 
+    func testOverlapReusesResultsAndSortsBothTrees() {
+        let w = P3World(P3WorldDef(gravity: .zero))
+        var expected: [Int32] = []
+        for (index, type) in [P3BodyType.static, .dynamic, .static].enumerated() {
+            let b = w.createBody(P3BodyDef(type: type, position: V3(Float(index) - 1, 0, 0)))
+            var def = P3ShapeDef()
+            def.category = index == 1 ? 2 : 1
+            expected.append(w.addShape(b, .sphere(radius: 0.25), def))
+        }
+        let query = P3QueryShape.sphere(radius: 2)
+        var results: [Int32] = [999]
+        w.overlap(query, at: P3Transform(p: .zero), &results)
+        XCTAssertEqual(results, expected)
+        w.overlap(query, at: P3Transform(p: .zero), mask: 1, &results)
+        XCTAssertEqual(results, [expected[0], expected[2]])
+        w.overlap(query, at: P3Transform(p: V3(0, 10, 0)), &results)
+        XCTAssertTrue(results.isEmpty)
+    }
+
     func testShapeCastAndOverlap() {
         let w = world()
         P3Scenes.ground(w)
