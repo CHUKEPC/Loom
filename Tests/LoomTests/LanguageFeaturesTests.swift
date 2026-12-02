@@ -462,6 +462,24 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(text(runtime), ["3:bb:%"])
     }
 
+    func testBase64DecodeAcrossOutputChunks() throws {
+        let runtime = LoomRuntime(document: try compile("""
+        state result = nil
+        on decode(input) { result = base64Decode(input) }
+        Text("")
+        """))
+        for size in [0, 1, 2, 3071, 3072, 3073, 6145] {
+            let bytes = Data((0..<size).map { UInt8(65 + $0 % 26) })
+            XCTAssertTrue(runtime.handle("decode", [.string(bytes.base64EncodedString())]))
+            XCTAssertEqual(runtime.value(of: "result"), .string(String(decoding: bytes, as: UTF8.self)))
+        }
+        let prefix = Data(repeating: 65, count: 3072).base64EncodedString()
+        for suffix in ["A", "A===", "AA=A", "AA!A"] {
+            XCTAssertTrue(runtime.handle("decode", [.string(prefix + suffix)]))
+            XCTAssertEqual(runtime.value(of: "result"), .null)
+        }
+    }
+
     func testFormatPreservesUnicodeAndPlaceholderOrdering() throws {
         let document = try compile("""
         state output = []
