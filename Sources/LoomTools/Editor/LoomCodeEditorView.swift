@@ -129,8 +129,9 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
         guard prefix < before.count || prefix < after.count else { return [] }
         var suffix = 0
         while suffix < before.count - prefix, suffix < after.count - prefix, before[before.count - 1 - suffix] == after[after.count - 1 - suffix] { suffix += 1 }
-        let last = max(prefix + 1, after.count - suffix)
-        return Set((prefix + 1)...min(last, max(after.count, 1)))
+        let first = min(prefix + 1, after.count)
+        let last = max(first, after.count - suffix)
+        return Set(first...last)
     }
 
     public func insert(_ template: String, importing library: String? = nil) {
