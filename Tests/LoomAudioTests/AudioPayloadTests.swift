@@ -1,5 +1,6 @@
 import XCTest
-import LoomAudio
+import AVFoundation
+@testable import LoomAudio
 import LoomAudioPayload
 
 final class AudioPayloadTests: XCTestCase {
@@ -83,6 +84,30 @@ final class AudioPayloadTests: XCTestCase {
         let clip = try LoomAudioClip(name: "ok", payload: sine(480, channels: 2))
         XCTAssertEqual(clip.channels, 2)
         XCTAssertEqual(clip.frames, 480)
+    }
+
+    func testClipCopiesPlanarSamplesWithoutChangingBits() throws {
+        func samples(_ buffer: AVAudioPCMBuffer, channel: Int) -> [UInt32] {
+            let data = buffer.floatChannelData![channel]
+            return (0..<Int(buffer.frameLength)).map { data[$0].bitPattern }
+        }
+
+        let left: [Float] = [-0.0, 0.25, -0.5]
+        let right: [Float] = [0.75, -0.25]
+        let stereo = LoomAudioClip.stereo(name: "stereo", left: left, right: right)
+        XCTAssertEqual(stereo.frames, right.count)
+        XCTAssertEqual(samples(stereo.buffer, channel: 0), left.prefix(right.count).map(\.bitPattern))
+        XCTAssertEqual(samples(stereo.buffer, channel: 1), right.map(\.bitPattern))
+
+        let emptyStereo = LoomAudioClip.stereo(name: "empty", left: left, right: [])
+        XCTAssertEqual(samples(emptyStereo.buffer, channel: 0), [0])
+        XCTAssertEqual(samples(emptyStereo.buffer, channel: 1), [0])
+
+        let payload = LoomAudioPayload(sampleRate: 48_000, channels: 2, frames: right.count,
+                                      samples: Array(left.prefix(right.count)) + right)
+        let imported = try LoomAudioClip(name: "payload", payload: payload)
+        XCTAssertEqual(samples(imported.buffer, channel: 0), left.prefix(right.count).map(\.bitPattern))
+        XCTAssertEqual(samples(imported.buffer, channel: 1), right.map(\.bitPattern))
     }
 
     func testRejectsMalformedHeaders() {
