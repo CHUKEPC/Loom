@@ -107,6 +107,54 @@ final class TilemapTests: XCTestCase {
         }
     }
 
+    func testCellPathBlockingMatchesTheBlockedGridAfterEdits() {
+        let kinds: [LoomTileCollision] = [.none, .solid, .oneWay, .slopeRight, .slopeLeft, .custom]
+        var tiles: [UInt32: LoomTileInfo] = [:]
+        for local in 0..<8 { tiles[UInt32(local)] = LoomTileInfo(collision: kinds[local % kinds.count], trigger: local == 6 ? "door" : nil) }
+        let tilesets = [
+            LoomTileset(firstGid: 1, image: "a", tileWidth: 8, tileHeight: 8, columns: 8, tileCount: 8, tiles: tiles),
+            LoomTileset(firstGid: 6, image: "b", tileWidth: 8, tileHeight: 8, columns: 4, tileCount: 4,
+                        tiles: [0: LoomTileInfo(collision: .none), 1: LoomTileInfo(collision: .solid), 2: LoomTileInfo(collision: .oneWay)]),
+            LoomTileset(firstGid: 50_000, image: "c", tileWidth: 8, tileHeight: 8, columns: 4, tileCount: 4,
+                        tiles: [2: LoomTileInfo(collision: .custom), 3: LoomTileInfo(collision: .slopeLeft)]),
+        ]
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        let choices: [UInt32] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 50_002, 50_003, 50_009, 0x8000_0002, 0x4000_0007, 0x2000_0005]
+        func randomGid() -> UInt32 { choices[next(choices.count)] }
+        let width = 13, height = 9
+        let shapes: [(width: Int, height: Int, collides: Bool, valid: Bool)] = [(13, 9, true, true), (7, 4, true, true), (20, 12, true, true), (13, 9, false, true), (13, 9, true, false)]
+        let layers = shapes.enumerated().map { index, shape in
+            LoomTileLayer(name: "layer\(index)", width: shape.width, height: shape.height,
+                          gids: (0..<(shape.width * shape.height - (shape.valid ? 0 : 1))).map { _ in randomGid() }, collides: shape.collides)
+        }
+        var map = LoomTilemap(width: width, height: height, tileWidth: 8, tileHeight: 8, tilesets: tilesets, layers: layers)
+        for round in 0..<40 {
+            let grid = map.blockedGrid()
+            XCTAssertEqual(grid.count, width * height)
+            var blocked = 0
+            for y in 0..<height {
+                for x in 0..<width {
+                    let expected = grid[y * width + x] != 0
+                    if expected { blocked += 1 }
+                    XCTAssertEqual(map.cellBlocksPath(x, y), expected, "round \(round) cell \(x),\(y)")
+                }
+            }
+            XCTAssertGreaterThan(blocked, 0)
+            XCTAssertLessThan(blocked, width * height)
+            for _ in 0..<6 {
+                let layer = next(shapes.count)
+                map.setGid(layer: layer, x: next(shapes[layer].width), y: next(shapes[layer].height), gid: randomGid())
+            }
+        }
+        XCTAssertFalse(map.cellBlocksPath(-1, 0))
+        XCTAssertFalse(map.cellBlocksPath(width, 0))
+        XCTAssertFalse(map.cellBlocksPath(0, height))
+    }
+
     func testAsciiRejectsUnknownAndLimits() {
         XCTAssertThrowsError(try LoomTilemap.ascii(rows: ["#?"], legend: ["#": 1]))
         XCTAssertThrowsError(try LoomTilemap.ascii(rows: [], legend: [:]))
