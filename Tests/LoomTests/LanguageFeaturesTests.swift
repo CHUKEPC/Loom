@@ -21,28 +21,6 @@ final class LanguageFeaturesTests: XCTestCase {
         return result
     }
 
-    func testFormatPreservesUnicodeAndPlaceholderOrdering() throws {
-        let document = try compile("""
-        state output = []
-        on render(template, first, second) {
-            output = [format(template, first, second), l10n(template, first, second)]
-        }
-        Text("")
-        """)
-        let runtime = LoomRuntime(document: document)
-        let cases: [(template: String, result: String)] = [
-            ("👩🏽‍💻 %2$@ / %d · e\u{301} {1} %%", "👩🏽‍💻 9 / 7 · e\u{301} 9 %"),
-            ("%.0f %8$d {7} {0000} {}", "%.0f %8$d {7} {0000} {}"),
-            ("%@/%@/%@", "7/9/%@"),
-            ("ページ 👩🏽‍💻", "ページ 👩🏽‍💻")
-        ]
-        for test in cases {
-            XCTAssertTrue(runtime.handle("render", [.string(test.template), 7, 9]))
-            let results = try XCTUnwrap(runtime.value(of: "output")?.asList)
-            XCTAssertEqual(results.compactMap { $0.asString.map { Array($0.utf8) } }, [Array(test.result.utf8), Array(test.result.utf8)])
-        }
-    }
-
     func testNamedSlotsUseTheirLexicalScopeAndDefaults() throws {
         let document = try compile("""
         state number = 4
@@ -316,6 +294,28 @@ final class LanguageFeaturesTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "patternLimit"), .null)
         XCTAssertEqual(runtime.value(of: "identifier")?.asString?.split(separator: "-").map(\.count), [8, 4, 4, 4, 12])
         XCTAssertEqual(text(runtime), ["3:bb:%"])
+    }
+
+    func testFormatPreservesUnicodeAndPlaceholderOrdering() throws {
+        let document = try compile("""
+        state output = []
+        on render(template, first, second) {
+            output = [format(template, first, second), l10n(template, first, second)]
+        }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let cases: [(template: String, result: String)] = [
+            ("👩🏽‍💻 %2$@ / %d · e\u{301} {1} %%", "👩🏽‍💻 9 / 7 · e\u{301} 9 %"),
+            ("%.0f %8$d {7} {0000} {}", "%.0f %8$d {7} {0000} {}"),
+            ("%@/%@/%@", "7/9/%@"),
+            ("ページ 👩🏽‍💻", "ページ 👩🏽‍💻")
+        ]
+        for test in cases {
+            XCTAssertTrue(runtime.handle("render", [.string(test.template), 7, 9]))
+            let results = try XCTUnwrap(runtime.value(of: "output")?.asList)
+            XCTAssertEqual(results.compactMap { $0.asString.map { Array($0.utf8) } }, [Array(test.result.utf8), Array(test.result.utf8)])
+        }
     }
 
     func testLocalizedFormattingUsesTheRuntimeEnvironment() throws {
