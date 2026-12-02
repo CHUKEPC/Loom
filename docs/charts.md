@@ -19,6 +19,8 @@ VStack(spacing: 8) {
 }
 ```
 
+The plot aligns each series to the final axis order before producing its block summaries. Samples past an explicit axis are discarded, and missing samples are filled with zero. Equal X coordinates keep their input order.
+
 ## Elements
 
 A chart is three elements that share state through `$range` and `$visible` bindings: the plot (`Chart`), the range selector (`ChartPreview`) and the series legend (`ChartLegend`). A host prelude can compose them into one card component. Every parameter below is shown with its default.

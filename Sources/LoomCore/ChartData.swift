@@ -141,66 +141,52 @@ public struct ChartData: Equatable {
     public static let empty = ChartData(x: [], series: [], isSyntheticX: true)
 
     public static func parse(x xValue: Value, series seriesValue: Value, includeValues: Bool = true) -> ChartData {
-        var parsedSeries: [ChartSeries] = []
-        var maxValuesCount = 0
-        if case let .list(items) = seriesValue {
-            let items = items.prefix(seriesLimit)
-            parsedSeries.reserveCapacity(items.count)
-            for (idx, item) in items.enumerated() {
-                guard case let .record(rec) = item else { continue }
-                let id = rec["id"]?.asString ?? "y\(idx)"
-                let name = rec["name"]?.asString ?? rec["title"]?.asString ?? id
-                let color = rec["color"].flatMap(ColorRef.init)
-                let darkColor = rec["darkColor"].flatMap(ColorRef.init)
-                var vals: [Double] = []
-                if includeValues, case let .list(rawVals) = rec["values"] {
-                    vals = rawVals.map(sampleValue)
-                }
-                if vals.count > maxValuesCount { maxValuesCount = vals.count }
-                parsedSeries.append(ChartSeries(id: id, name: name, color: color, darkColor: darkColor, values: vals))
-            }
-        }
-
-        guard includeValues else { return ChartData(x: [], series: parsedSeries, isSyntheticX: true) }
-
+        let items = (seriesValue.asList ?? []).prefix(seriesLimit)
         var xs: [Double] = []
-        var synthetic = false
-        if case let .list(rawX) = xValue, !rawX.isEmpty {
-            xs = rawX.map(sampleValue)
-        } else if maxValuesCount > 0 {
-            synthetic = true
-            xs.reserveCapacity(maxValuesCount)
-            for i in 0..<maxValuesCount { xs.append(Double(i)) }
-        }
-
-        if !xs.isEmpty && !parsedSeries.isEmpty {
-            let n = xs.count
-            var needsAlign = false
-            for s in parsedSeries where s.values.count != n {
-                needsAlign = true
-                break
-            }
-            if needsAlign {
-                parsedSeries = parsedSeries.map { s in
-                    if s.values.count == n { return s }
-                    var aligned = s.values
-                    if aligned.count > n {
-                        aligned.removeLast(aligned.count - n)
-                    } else {
-                        aligned.append(contentsOf: repeatElement(0.0, count: n - aligned.count))
-                    }
-                    return ChartSeries(id: s.id, name: s.name, color: s.color, darkColor: s.darkColor, values: aligned)
+        var order: [Int]?
+        var synthetic = !includeValues
+        if includeValues {
+            if case let .list(rawX) = xValue, !rawX.isEmpty {
+                xs = rawX.map(sampleValue)
+                if zip(xs, xs.dropFirst()).contains(where: { $0 > $1 }) {
+                    let sorted = xs.indices.sorted { xs[$0] < xs[$1] }
+                    xs = sorted.map { xs[$0] }
+                    order = sorted
+                }
+            } else {
+                let largestSeries = items.reduce(0) { maximum, item in
+                    guard case let .record(rec) = item, let values = rec["values"]?.asList else { return maximum }
+                    return max(maximum, values.count)
+                }
+                if largestSeries > 0 {
+                    synthetic = true
+                    xs = (0..<largestSeries).map(Double.init)
                 }
             }
         }
-        if zip(xs, xs.dropFirst()).contains(where: { $0 > $1 }) {
-            let sorted = xs.indices.sorted { xs[$0] < xs[$1] }
-            xs = sorted.map { xs[$0] }
-            parsedSeries = parsedSeries.map { series in
-                ChartSeries(id: series.id, name: series.name, color: series.color, darkColor: series.darkColor, values: sorted.map { series.values[$0] })
-            }
+
+        var parsedSeries: [ChartSeries] = []
+        parsedSeries.reserveCapacity(items.count)
+        for (idx, item) in items.enumerated() {
+            guard case let .record(rec) = item else { continue }
+            let id = rec["id"]?.asString ?? "y\(idx)"
+            let name = rec["name"]?.asString ?? rec["title"]?.asString ?? id
+            let color = rec["color"].flatMap(ColorRef.init)
+            let darkColor = rec["darkColor"].flatMap(ColorRef.init)
+            let values = includeValues ? alignedValues(rec["values"]?.asList ?? [], count: xs.count, order: order) : []
+            parsedSeries.append(ChartSeries(id: id, name: name, color: color, darkColor: darkColor, values: values))
         }
         return ChartData(x: xs, series: parsedSeries, isSyntheticX: synthetic)
+    }
+
+    private static func alignedValues(_ raw: [Value], count: Int, order: [Int]?) -> [Double] {
+        if let order {
+            if raw.count >= count { return order.map { sampleValue(raw[$0]) } }
+            return order.map { $0 < raw.count ? sampleValue(raw[$0]) : 0 }
+        }
+        var values = raw.prefix(count).map(sampleValue)
+        if values.count < count { values.append(contentsOf: repeatElement(0, count: count - values.count)) }
+        return values
     }
 
     private static func sampleValue(_ value: Value) -> Double {

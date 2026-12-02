@@ -18,6 +18,45 @@ final class ChartMathTests: XCTestCase {
         XCTAssertFalse(ChartMath.formatDetailDate(Double.infinity).isEmpty)
     }
 
+    func testChartAlignsVariableLengthSeriesBeforeSummarizing() {
+        let data = ChartData.parse(x: [4, 2, 2, 3], series: [
+            ["id": "long", "values": [.int(40), .int(21), .int(22), .int(30), .int(999)]],
+            ["title": "Short", "values": [.string("4.5"), .bool(true)]],
+            .null,
+            ["name": "Absent"]
+        ])
+        XCTAssertEqual(data.x, [2, 2, 3, 4])
+        XCTAssertEqual(data.series.map(\.id), ["long", "y1", "y3"])
+        XCTAssertEqual(data.series.map(\.name), ["long", "Short", "Absent"])
+        XCTAssertEqual(data.series.map(\.values), [[21, 22, 30, 40], [1, 0, 0, 4.5], [0, 0, 0, 0]])
+        XCTAssertFalse(data.isSyntheticX)
+
+        let axis = Value.list((0..<300).reversed().map(Value.int))
+        let values = Value.list((0..<295).map { .double(Double($0) * 2) })
+        let reordered = ChartData.parse(x: axis, series: [["values": values]])
+        let series = reordered.series[0]
+        XCTAssertEqual(Array(series.values.prefix(6)), [0, 0, 0, 0, 0, 588])
+        XCTAssertEqual(series.blockMins[0], 0)
+        XCTAssertEqual(series.blockMaxs[0], 588)
+        XCTAssertEqual(series.minMax(in: 25..<295)?.max, 548)
+    }
+
+    func testChartSynthesizesTheAxisAndKeepsMetadataOnlyMode() {
+        let series: Value = [["values": [.double(.infinity), .double(.nan), .double(1e101), .int(-3)]],
+                             ["color": "#ABCDEF", "values": [2]]]
+        let data = ChartData.parse(x: [], series: series)
+        XCTAssertEqual(data.x, [0, 1, 2, 3])
+        XCTAssertEqual(data.series.map(\.values), [[0, 0, 1e100, -3], [2, 0, 0, 0]])
+        XCTAssertTrue(data.isSyntheticX)
+        XCTAssertFalse(ChartData.parse(x: [], series: []).isSyntheticX)
+
+        let metadata = ChartData.parse(x: [99], series: series, includeValues: false)
+        XCTAssertTrue(metadata.x.isEmpty)
+        XCTAssertTrue(metadata.isSyntheticX)
+        XCTAssertEqual(metadata.series.map(\.values), [[], []])
+        XCTAssertEqual(metadata.series[1].color, ColorRef(string: "#ABCDEF"))
+    }
+
     func testPiePagingSelectsOneSampleAndClampsTheSevenDayWindow() {
         XCTAssertEqual(ChartMath.pieZoomWindow(around: 0, count: 30), 0..<7)
         XCTAssertEqual(ChartMath.pieZoomWindow(around: 12, count: 30), 9..<16)
