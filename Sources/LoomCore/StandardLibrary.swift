@@ -78,17 +78,23 @@ extension VM {
         case .replace:
             guard let text = first.asString, let needle = second.asString, let replacement = args.count == 3 ? args[2].asString : nil,
                   text.utf8.count <= stringLimit, needle.utf8.count <= stringLimit, replacement.utf8.count <= stringLimit else { return .null }
-            guard !needle.isEmpty else { return first }
+            guard !needle.isEmpty, let firstMatch = text.range(of: needle, options: .literal) else { return first }
+            if text.utf8.count >= 128, needle.utf8.count == 1, let delimiter = needle.utf8.first,
+               (32...126).contains(delimiter), let result = replaceASCII(text, delimiter: delimiter, replacement: replacement) {
+                return result
+            }
             var out = ""
             var size = 0
             var start = text.startIndex
-            while let match = text.range(of: needle, options: .literal, range: start..<text.endIndex) {
+            var next: Range<String.Index>? = firstMatch
+            while let match = next {
                 let prefix = text[start..<match.lowerBound]
                 size += prefix.utf8.count + replacement.utf8.count
                 guard size <= stringLimit else { return .null }
                 out.append(contentsOf: prefix)
                 out.append(replacement)
                 start = match.upperBound
+                next = text.range(of: needle, options: .literal, range: start..<text.endIndex)
             }
             let tail = text[start...]
             guard size + tail.utf8.count <= stringLimit else { return .null }
@@ -206,6 +212,26 @@ extension VM {
             return localizedFormat(fn, args, env)
         default: return .null
         }
+    }
+
+    private static func replaceASCII(_ text: String, delimiter: UInt8, replacement: String) -> Value? {
+        let input = text.utf8
+        var matches = 0
+        for byte in input {
+            guard byte < 128 else { return nil }
+            if byte == delimiter { matches += 1 }
+        }
+        let kept = input.count - matches
+        let inserted = replacement.utf8.count
+        guard inserted == 0 || matches <= (stringLimit - kept) / inserted else { return .null }
+        let replacementBytes = Array(replacement.utf8)
+        var output: [UInt8] = []
+        output.reserveCapacity(kept + matches * inserted)
+        for byte in input {
+            if byte == delimiter { output.append(contentsOf: replacementBytes) }
+            else { output.append(byte) }
+        }
+        return .string(String(decoding: output, as: UTF8.self))
     }
 
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
