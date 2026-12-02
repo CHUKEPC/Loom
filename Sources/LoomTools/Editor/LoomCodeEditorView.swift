@@ -26,7 +26,7 @@ public struct LoomCodeToken: Equatable {
     public let range: NSRange
 }
 
-public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
+public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
     public enum Language {
         case loom
         case json
@@ -52,6 +52,14 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
     private let ruler: LineNumberRuler
     private var diagnostics: [LoomCodeDiagnostic] = []
     private var settingText = false
+    private var pendingJSONEdit: PendingJSONEdit = .none
+    private var jsonLinesAreIndependent = true
+
+    private enum PendingJSONEdit {
+        case none
+        case single(range: NSRange, delta: Int)
+        case multiple
+    }
 
     public override init(frame frameRect: NSRect) {
         if #available(macOS 13.0, *) {
@@ -170,11 +178,21 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
 
     public func textDidChange(_ notification: Notification) {
         guard !settingText else { return }
-        highlight()
+        if !highlightJSONEdit() { highlight() }
         diagnostics = []
         syncDiagnostics()
         codeView.updateBracketMatch()
         onChange?(codeView.string)
+    }
+
+    public func textStorage(_ textStorage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
+                            range: NSRange, changeInLength delta: Int) {
+        guard language == .json, mask.contains(.editedCharacters) else { return }
+        if case .none = pendingJSONEdit {
+            pendingJSONEdit = .single(range: range, delta: delta)
+        } else {
+            pendingJSONEdit = .multiple
+        }
     }
 
     public func undoManager(for view: NSTextView) -> UndoManager? {
@@ -217,6 +235,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
         codeView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         codeView.textContainer?.widthTracksTextView = true
         codeView.delegate = self
+        codeView.textStorage?.delegate = self
         codeView.setAccessibilityIdentifier("loomdev.code")
         codeView.completionProvider = { [weak self] text, cursor in
             guard let self else { return (NSRange(location: cursor, length: 0), []) }
@@ -366,15 +385,46 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate {
     }
 
     private func highlight() {
+        pendingJSONEdit = .none
         codeView.rebuildLineIndex()
-        guard let storage = codeView.textStorage, storage.length > 0 else { return }
+        guard let storage = codeView.textStorage else { return }
+        if language == .json { jsonLinesAreIndependent = !storage.string.contains("\\\n") }
+        let range = NSRange(location: 0, length: storage.length)
+        applyHighlight(tokens(), within: range, storage: storage)
+    }
+
+    private func highlightJSONEdit() -> Bool {
+        guard language == .json, jsonLinesAreIndependent, let storage = codeView.textStorage,
+              case let .single(edited, delta) = pendingJSONEdit else { return false }
+        let index = codeView.lineIndex
+        let oldLength = index.totalLength
+        guard storage.length == oldLength + delta, edited.location <= oldLength,
+              edited.length >= delta, NSMaxRange(edited) <= storage.length else { return false }
+        let oldRange = NSRange(location: edited.location, length: edited.length - delta)
+        let line = index.line(forOffset: edited.location)
+        let start = index.offset(forLine: line)
+        let end = line < index.lineCount ? index.offset(forLine: line + 1) : oldLength
+        guard NSMaxRange(oldRange) <= end, line == index.lineCount || NSMaxRange(oldRange) < end else { return false }
+        let text = storage.string as NSString
+        let replacement = text.substring(with: edited)
+        let range = NSRange(location: start, length: end + delta - start)
+        let changedLine = text.substring(with: range)
+        guard !changedLine.contains("\\\n"),
+              codeView.lineIndex.applyEdit(range: oldRange, replacement: replacement, newLength: storage.length) else { return false }
+        pendingJSONEdit = .none
+        applyHighlight(Self.classifyJSON(changedLine), within: range, storage: storage)
+        return true
+    }
+
+    private func applyHighlight(_ tokens: [LoomCodeToken], within range: NSRange, storage: NSTextStorage) {
+        guard range.length > 0 else { return }
         let dark = codeView.isDarkAppearance
         let palette = EditorPalette.current(dark: dark)
-        let range = NSRange(location: 0, length: storage.length)
         storage.beginEditing()
         storage.addAttributes([.foregroundColor: palette.text, .font: LoomCodeTextView.codeFont(), .paragraphStyle: LoomCodeTextView.codeParagraphStyle()], range: range)
-        for token in tokens() where NSMaxRange(token.range) <= range.length {
-            storage.addAttribute(.foregroundColor, value: Self.color(token.kind, dark: dark), range: token.range)
+        for token in tokens where NSMaxRange(token.range) <= range.length {
+            let span = NSRange(location: range.location + token.range.location, length: token.range.length)
+            storage.addAttribute(.foregroundColor, value: Self.color(token.kind, dark: dark), range: span)
         }
         storage.endEditing()
         ruler.needsDisplay = true
