@@ -171,6 +171,46 @@ final class GameTests: XCTestCase {
         XCTAssertNil(rope.superlayer, "the old rope layer is gone")
     }
 
+    func testReadBackUsesRegistrationOrderAcrossCallbackEdits() throws {
+        let v = try view("""
+        import p2d
+        Physics(gravity: [0, 0], bounds: false) {
+            Circle().frame(width: 20, height: 20).body(.dynamic).id("ball")
+        }.frame(width: 80, height: 80)
+        """)
+        let p = try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self))
+        let args: [Value] = [.string("ball"), .int(0)]
+        var delivered: [Int] = []
+        var recording = false
+        var removeSecond: (() -> Void)?
+        var removeNew: (() -> Void)?
+        let removeFirst = p.watch("p2d.position", args) { _ in
+            guard recording else { return }
+            delivered.append(1)
+            removeSecond?()
+            if removeNew == nil {
+                removeNew = p.watch("p2d.position", args) { _ in delivered.append(4) }
+            }
+        }
+        removeSecond = p.watch("p2d.position", args) { _ in
+            if recording { delivered.append(2) }
+        }
+        let removeThird = p.watch("p2d.position", args) { _ in
+            if recording { delivered.append(3) }
+        }
+        recording = true
+        p.readBack(final: true)
+        XCTAssertEqual(delivered, [1, 4, 3])
+        delivered.removeAll()
+        p.readBack(final: true)
+        XCTAssertEqual(delivered, [1, 3, 4])
+        removeFirst()
+        removeSecond?()
+        removeThird()
+        removeNew?()
+        XCTAssertTrue(p.watchers.isEmpty)
+    }
+
     func testPositionsReadBackIsThrottledAndFinalOnSettle() throws {
         let v = try view("""
         import p2d
