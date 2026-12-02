@@ -4199,11 +4199,6 @@ public final class LoomRuntime {
 
     public private(set) var geometryTargets: [LoomGeometryTarget] = []
 
-    private func noteGeometryTarget(_ e: Element) {
-        guard !geometryTargets.contains(where: { $0.element === e }) else { return }
-        geometryTargets.append(LoomGeometryTarget(e))
-    }
-
     public func pruneGeometryTargets() {
         geometryTargets.removeAll { $0.element == nil }
     }
@@ -4235,7 +4230,6 @@ public final class LoomRuntime {
                 if !initial { dirty.formUnion(.paint) }
             case .scrollBinding, .geometryBinding:
                 e.updateStyle { $0.apply(key, v) }
-                if initial { noteGeometryTarget(e) }
             case .tooltip:
                 updateTooltip(e, v)
                 if !initial { dirty.formUnion(.paint) }
@@ -4370,6 +4364,7 @@ public final class LoomRuntime {
         var inherited = false
         var hiddenChanged = false
         let props = node.props
+        var registeredGeometry = false
         var slot = -1
         while i + 1 < props.count {
             i += 1
@@ -4456,7 +4451,10 @@ public final class LoomRuntime {
                 if !initial { dirty.formUnion(.paint) }
             case .scrollBinding, .geometryBinding:
                 e.updateStyle { $0.apply(p.key, v) }
-                if initial { noteGeometryTarget(e) }
+                if initial && !registeredGeometry {
+                    geometryTargets.append(LoomGeometryTarget(e))
+                    registeredGeometry = true
+                }
             case .tooltip:
                 updateTooltip(e, v)
                 if !initial { dirty.formUnion(.paint) }
