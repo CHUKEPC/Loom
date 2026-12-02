@@ -1036,58 +1036,61 @@ public enum VM {
 
     static func fill(_ format: String, _ values: [String]) -> String? {
         guard format.utf8.count <= stringLimit else { return nil }
-        let chars = Array(format.unicodeScalars)
-        var out = String.UnicodeScalarView()
-        var next = 0
-        var i = 0
-        var size = 0
-        func append(_ value: String) -> Bool {
-            size += value.utf8.count
-            guard size <= stringLimit else { return false }
-            out.append(contentsOf: value.unicodeScalars)
-            return true
-        }
-        func number(_ from: Int) -> (value: Int, end: Int)? {
-            var j = from, n = 0
-            while j < chars.count, j - from < 3, chars[j].value >= 48, chars[j].value <= 57 {
-                n = n * 10 + Int(chars[j].value - 48)
-                j += 1
+        var input = format
+        return input.withUTF8 { bytes in
+            var out: [UInt8] = []
+            var next = 0
+
+            func number(_ from: Int) -> (value: Int, end: Int)? {
+                var j = from, n = 0
+                while j < bytes.count, j - from < 3, bytes[j] >= 48, bytes[j] <= 57 {
+                    n = n * 10 + Int(bytes[j] - 48)
+                    j += 1
+                }
+                return j > from ? (n, j) : nil
             }
-            return j > from ? (n, j) : nil
-        }
-        func isConversion(_ j: Int) -> Bool {
-            j < chars.count && (chars[j] == "@" || chars[j] == "d")
-        }
-        while i < chars.count {
-            let c = chars[i]
-            if c == "%", i + 1 < chars.count {
-                if chars[i + 1] == "%" {
-                    guard append("%") else { return nil }
-                    i += 2
-                    continue
-                }
-                if isConversion(i + 1), next < values.count {
-                    guard append(values[next]) else { return nil }
-                    next += 1
-                    i += 2
-                    continue
-                }
-                if let (n, end) = number(i + 1), end < chars.count, chars[end] == "$", isConversion(end + 1), n >= 1, n <= values.count {
-                    guard append(values[n - 1]) else { return nil }
-                    i = end + 2
-                    continue
-                }
-            } else if c == "{", let (n, end) = number(i + 1), end < chars.count, chars[end] == "}", n < values.count {
-                guard append(values[n]) else { return nil }
-                i = end + 1
-                continue
+
+            func isConversion(_ j: Int) -> Bool {
+                j < bytes.count && (bytes[j] == UInt8(ascii: "@") || bytes[j] == UInt8(ascii: "d"))
             }
-            size += String(c).utf8.count
-            guard size <= stringLimit else { return nil }
-            out.append(c)
-            i += 1
+
+            func replacement(at i: Int) -> (text: String, end: Int)? {
+                if bytes[i] == UInt8(ascii: "%"), i + 1 < bytes.count {
+                    if bytes[i + 1] == UInt8(ascii: "%") { return ("%", i + 2) }
+                    if isConversion(i + 1), next < values.count {
+                        let value = values[next]
+                        next += 1
+                        return (value, i + 2)
+                    }
+                    if let (n, end) = number(i + 1), end < bytes.count, bytes[end] == UInt8(ascii: "$"),
+                       isConversion(end + 1), n >= 1, n <= values.count {
+                        return (values[n - 1], end + 2)
+                    }
+                } else if bytes[i] == UInt8(ascii: "{"), let (n, end) = number(i + 1),
+                          end < bytes.count, bytes[end] == UInt8(ascii: "}"), n < values.count {
+                    return (values[n], end + 1)
+                }
+                return nil
+            }
+
+            var literalStart = 0
+            var i = 0
+            while i < bytes.count {
+                guard let match = replacement(at: i) else { i += 1; continue }
+                let literal = bytes[literalStart..<i]
+                let text = match.text.utf8
+                guard out.count + literal.count + text.count <= stringLimit else { return nil }
+                out.append(contentsOf: literal)
+                out.append(contentsOf: text)
+                i = match.end
+                literalStart = i
+            }
+            if literalStart == 0 { return format }
+            let tail = bytes[literalStart...]
+            guard out.count + tail.count <= stringLimit else { return nil }
+            out.append(contentsOf: tail)
+            return String(decoding: out, as: UTF8.self)
         }
-        return String(out)
     }
 
     static func call(_ fn: Builtin, _ args: [Value], _ env: LoomEnvironment?) -> Value {
