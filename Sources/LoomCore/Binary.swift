@@ -227,10 +227,9 @@ struct Reader {
 
     mutating func double() throws -> Double {
         guard pos + 8 <= bytes.count else { throw fail("unexpected end") }
-        var bits: UInt64 = 0
-        for i in 0..<8 { bits |= UInt64(bytes[pos + i]) << (UInt64(i) * 8) }
+        let bits = bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: pos, as: UInt64.self) }
         pos += 8
-        return Double(bitPattern: bits)
+        return Double(bitPattern: UInt64(littleEndian: bits))
     }
 
     mutating func value() throws -> Value {
@@ -390,9 +389,8 @@ extension Document {
         out.u8(UInt8(written >> 8))
         out.uint(body.stringList.count)
         for s in body.stringList {
-            let u = Array(s.utf8)
-            out.uint(u.count)
-            out.bytes += u
+            out.uint(s.utf8.count)
+            out.bytes.append(contentsOf: s.utf8)
         }
         if written >= 6 {
             out.uint(body.shapeKeyIndices.count)
