@@ -49,3 +49,9 @@ Start with `loomc docs start` ([start.md](Sources/LoomCompiler/Docs/start.md)), 
 | Tools | [loomc CLI](docs/tools/cli.md), [editor](docs/tools/editor.md), [Demo gallery](docs/tools/demo.md) |
 
 Writing plugins and widgets against the engine: [Devkit](Devkit/README.md).
+
+## Contributing
+
+- **No unsafe code, in any case.** Pull requests must not add `Unsafe*Pointer`/`Unsafe*BufferPointer`, `withUnsafe*`, `withUnsafeTemporaryAllocation`, `unsafeBitCast`, `unsafeDowncast`, `Unmanaged`, `assumingMemoryBound`/`bindMemory`/`withMemoryRebound`, `loadUnaligned`/`copyMemory`, `@exclusivity(unchecked)`, `-enforce-exclusivity=unchecked` or `nonisolated(unsafe)`: not for speed, not with bounds checks, not in tests, tools or benches. Documents are untrusted input to the engine, and memory safety is what keeps a bad document from becoming code execution. Use `Array`, `Data`, `Span`/`MutableSpan` (gated with `#available`) and plain indexing. The existing unsafe constructs are listed in [docs/unsafe.md](docs/unsafe.md) and are being removed; a change never adds to that list. Pull requests that add any of these are rejected or reverted (four were reverted on 2026-12-02).
+- No comments in code; clear names instead.
+- A performance change states its measured before and after numbers.

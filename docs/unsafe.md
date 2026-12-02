@@ -1,5 +1,8 @@
 # Unsafe code and memory safety
 
+**Rule: no new unsafe code, in any case.** Nothing in this inventory may grow: a change adds no `Unsafe*`, `withUnsafe*`, `unsafeBitCast`, `unsafeDowncast`, `Unmanaged`, memory rebinding, `loadUnaligned`/`copyMemory`, `@exclusivity(unchecked)` or `nonisolated(unsafe)`, whatever the speed gain or bounds checks. Pull requests that do are rejected or reverted.
+
+
 Where Loom's Swift code still uses raw pointers or other unsafe APIs, why untrusted input cannot drive any of them out of bounds, which check makes that true, and how it is tested. Read it before you add unsafe code, change an admission check, or embed Loom in a host that runs documents, plugins or media it did not ship. What documents may do (trust levels, grants, runtime limits) is in [security.md](security.md).
 
 ## Threat model
