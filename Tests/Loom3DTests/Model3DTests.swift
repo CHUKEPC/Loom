@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import Metal
 import simd
 import LoomCore
 import LoomCompiler
@@ -468,6 +469,65 @@ final class Model3DTests: XCTestCase {
         XCTAssertEqual(plugin.stats.triangles, 1)
         XCTAssertEqual(plugin.stats.instances, 1)
         XCTAssertEqual(plugin.stats.culled, 1)
+    }
+
+    func testInterleavedModelAssetsKeepSubmeshAndBoneInstanceOrder() throws {
+        guard let renderer = SceneRenderer() else { throw XCTSkip("Metal is unavailable") }
+        Loom3D.headless = true
+        defer { Loom3D.headless = false }
+        var rigged = twoBonePayload()
+        rigged.meshes.append(rigged.meshes[0])
+        var rigid = twoBonePayload()
+        rigid.skeleton = nil
+        rigid.animations = []
+        rigid.meshes[0].jointIndices = []
+        rigid.meshes[0].jointWeights = []
+        Loom3D.registerModel(name: "batch-order-rigged.usdz", payload: rigged)
+        Loom3D.registerModel(name: "batch-order-rigid.usdz", payload: rigid)
+        defer {
+            Loom3D.unregisterModel(name: "batch-order-rigged.usdz")
+            Loom3D.unregisterModel(name: "batch-order-rigid.usdz")
+        }
+        let document = try LoomCompiler.compile("""
+        Scene3D(shadows: false) {
+            Model("batch-order-rigged.usdz").position([-1, 0, 0]).play("bend")
+            Model("batch-order-rigid.usdz").material(.unlit("#00ff00"))
+            Model("batch-order-rigged.usdz").position([1, 0, 0]).play("lift")
+        }.frame(width: 64, height: 64)
+        """)
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 64, height: 64), trust: .app)
+        view.updateNow()
+        let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)?.scene)
+        XCTAssertEqual(scene.nodes.count, 3)
+        XCTAssertNotEqual(renderer.resize(CGSize(width: 64, height: 64), scale: 1, textureCap: 24 << 20), .zero)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
+        descriptor.usage = .renderTarget
+        let texture = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: descriptor))
+        var uniforms = Uniforms3D()
+        uniforms.viewProj = M3D.ortho(halfWidth: 3, halfHeight: 3, near: 0.1, far: 20)
+            * M3D.lookAt(eye: F3(0, 0, 5), target: .zero)
+        let planes = M3D.frustumPlanes(uniforms.viewProj)
+        func draw(_ cap: Int) -> [Instance3D] {
+            guard renderer.draw(scene, uniforms: &uniforms, planes: planes,
+                                clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1),
+                                shadows: false, triangleCap: cap, snapshot: texture) else {
+                XCTFail("Model draw failed")
+                return []
+            }
+            let slot = (renderer.frame - 1) % renderer.buffers.count
+            let storage = renderer.buffers[slot].contents() + SceneRenderer.uniformBytes
+            let instances = storage.bindMemory(to: Instance3D.self, capacity: renderer.instanceCapacity)
+            return Array(UnsafeBufferPointer(start: instances, count: renderer.stats.instances))
+        }
+        let all = draw(5)
+        XCTAssertEqual(all.map { $0.m.columns.3.x }, [-1, 1, -1, 1, 0])
+        XCTAssertEqual(all.map(\.boneOffset), [0, 2, 0, 2, 0])
+        XCTAssertEqual(all.map(\.boneCount), [2, 2, 2, 2, 0])
+        XCTAssertEqual(all.last.map { $0.params & 3 }, 0)
+        XCTAssertEqual(renderer.stats.drawCalls, 3)
+        let limited = draw(3)
+        XCTAssertEqual(limited.map { $0.m.columns.3.x }, [-1, -1, 0])
+        XCTAssertEqual(renderer.stats.culled, 1)
     }
 
     func testCompletionMetadataIncludesModelAndPlaybackModifiers() {
