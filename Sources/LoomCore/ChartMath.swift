@@ -386,32 +386,57 @@ public enum ChartMath {
         let sCount = series.count
 
         let sampleCount = count <= buckets ? count : buckets
-        var xs = [Double](repeating: 0, count: sampleCount)
-        var bands = [[Double]](repeating: [Double](repeating: 0, count: sampleCount), count: sCount)
-
-        for col in 0..<sampleCount {
-            let idx: Int
-            if count <= buckets {
-                idx = lo + col
-            } else {
-                let frac = sampleCount > 1 ? Double(col) / Double(sampleCount - 1) : 0
-                idx = lo + Int((frac * Double(count - 1)).rounded())
+        func sampleIndex(_ col: Int) -> Int {
+            if count <= buckets { return lo + col }
+            let fraction = Double(col) / Double(sampleCount - 1)
+            return lo + Int((fraction * Double(count - 1)).rounded())
+        }
+        if sCount == 1 {
+            let weight = weights.first ?? 1
+            let values = series[0].values
+            var xs = [Double]()
+            var band = [Double]()
+            xs.reserveCapacity(sampleCount)
+            band.reserveCapacity(sampleCount)
+            for col in 0..<sampleCount {
+                let i = sampleIndex(col)
+                let value = weight > 0.001 ? Swift.max(0, values[i]) * weight : 0
+                xs.append(x[i])
+                let scale = normalized ? (value > 0 ? 100 / value : 0) : 1
+                band.append(0.0 + value * scale)
             }
-            xs[col] = x[idx]
-            var total = 0.0
+            return (xs, [band])
+        }
+        let indices = (0..<sampleCount).map(sampleIndex)
+        let xs = indices.map { x[$0] }
+        var scale = [Double]()
+        if normalized {
+            scale = [Double](repeating: 0, count: sampleCount)
             for s in 0..<sCount {
                 let w = s < weights.count ? weights[s] : 1
-                if w > 0.001 { total += Swift.max(0, series[s].values[idx]) * w }
-            }
-            let scale = normalized ? (total > 0 ? 100.0 / total : 0.0) : 1.0
-            var acc = 0.0
-            for s in 0..<sCount {
-                let w = s < weights.count ? weights[s] : 1
-                if w > 0.001 {
-                    acc += Swift.max(0, series[s].values[idx]) * w * scale
+                guard w > 0.001 else { continue }
+                let values = series[s].values
+                for (col, i) in indices.enumerated() {
+                    scale[col] += Swift.max(0, values[i]) * w
                 }
-                bands[s][col] = acc
             }
+            for col in scale.indices {
+                scale[col] = scale[col] > 0 ? 100 / scale[col] : 0
+            }
+        }
+
+        var bands = [[Double]]()
+        bands.reserveCapacity(sCount)
+        var heights = [Double](repeating: 0, count: sampleCount)
+        for s in 0..<sCount {
+            let w = s < weights.count ? weights[s] : 1
+            if w > 0.001 {
+                let values = series[s].values
+                for (col, i) in indices.enumerated() {
+                    heights[col] += Swift.max(0, values[i]) * w * (normalized ? scale[col] : 1)
+                }
+            }
+            bands.append(heights)
         }
         return (xs, bands)
     }

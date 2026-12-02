@@ -112,6 +112,27 @@ final class ChartMathTests: XCTestCase {
         }
     }
 
+    func testSingleStackedBandAccumulatesFromPositiveZero() {
+        let series = ChartSeries(id: "s", name: "Sample", color: nil, darkColor: nil, values: [-0.0])
+        for normalized in [false, true] {
+            let result = ChartMath.decimateStacked(x: [0], series: [series], weights: [1],
+                                                   window: 0..<1, maxBuckets: 16, normalized: normalized)
+            XCTAssertEqual(result.bands[0][0].bitPattern, Double.zero.bitPattern)
+        }
+    }
+
+    func testStackedBandsPreserveHiddenLayersAndZeroColumns() {
+        let data = ChartData.parse(x: [0, 1, 2], series: [
+            ["values": [-1, 0, 2]], ["values": [9, 9, 9]], ["values": [4, 0, 0]]
+        ])
+        func bands(normalized: Bool) -> [[Double]] {
+            ChartMath.decimateStacked(x: data.x, series: data.series, weights: [0.5, 0],
+                                      window: 0..<3, maxBuckets: 16, normalized: normalized).bands
+        }
+        XCTAssertEqual(bands(normalized: false), [[0, 0, 1], [0, 0, 1], [4, 0, 1]])
+        XCTAssertEqual(bands(normalized: true), [[0, 0, 100], [0, 0, 100], [100, 0, 100]])
+    }
+
     func testGraphUIVerticalTickSpacingAndDualAxisAlignment() {
         let left = ChartMath.verticalScale(range: 12...480, plotHeight: 175)
         XCTAssertEqual(left.range, 0...600)
