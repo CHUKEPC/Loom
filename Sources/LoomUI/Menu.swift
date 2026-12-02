@@ -677,7 +677,7 @@ public final class LoomMenuPresenter {
             NSAccessibility.post(element: level.content, notification: .layoutChanged)
         }
         if let topPanel, let frame = levels.first?.window.frame {
-            topPanelWindow?.setFrame(Self.topPanelFrame(menu: frame, size: topPanel.size, extra: topPanel.extra), display: false)
+            topPanelWindow?.setFrame(placedTopPanelFrame(menu: frame, size: topPanel.size, extra: topPanel.extra), display: false)
         }
     }
     #endif
@@ -767,7 +767,7 @@ public final class LoomMenuPresenter {
     }
 
     private func presentTopPanel(_ panel: TopPanel, menu rect: NSRect, over level: Level, cursor: NSPoint, anchorX: CGFloat) {
-        let frame = LoomMenuPresenter.topPanelFrame(menu: rect, size: panel.size, extra: panel.extra)
+        let frame = placedTopPanelFrame(menu: rect, size: panel.size, extra: panel.extra)
         let window = LoomMenuWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.level = .popUpMenu
@@ -944,15 +944,39 @@ public final class LoomMenuPresenter {
         let size = LoomMenuLayout.measure(level.content, maxHeight: maxHeight, screenHeight: screen.visibleFrame.height)
         let inset = LoomMenuSurface.inset
         let old = level.window.frame
-        let frame = NSRect(x: old.minX, y: old.maxY - size.height - inset * 2, width: size.width + inset * 2, height: size.height + inset * 2)
+        var frame = NSRect(x: old.minX, y: old.maxY - size.height - inset * 2, width: size.width + inset * 2, height: size.height + inset * 2)
+        frame = index == 0 ? keepInside(frame) : adjust(frame, parent: levels[index - 1])
         guard frame != old else { return }
         level.window.setFrame(frame, display: false)
         level.surface.frame = NSRect(origin: .zero, size: frame.size)
         level.window.contentView?.subviews.last?.frame = level.surface.panel.frame
         if index == 0, let topPanel, let panel = topPanelWindow {
-            panel.setFrame(Self.topPanelFrame(menu: frame, size: topPanel.size, extra: topPanel.extra), display: false)
+            panel.setFrame(placedTopPanelFrame(menu: frame, size: topPanel.size, extra: topPanel.extra), display: false)
             topPanel.shown?(level.surface.panel.bounds.height)
         }
+    }
+
+    private var visibleBounds: NSRect? {
+        guard let owner = parentWindow, let screen = owner.screen else { return nil }
+        return betterInside || owner.styleMask.contains(.fullScreen) ? owner.frame : screen.visibleFrame
+    }
+
+    private func keepInside(_ rect: NSRect) -> NSRect {
+        guard let visible = visibleBounds else { return rect }
+        var rect = rect
+        if rect.maxX > visible.maxX { rect.origin.x = visible.maxX - rect.width }
+        if rect.minX < visible.minX { rect.origin.x = visible.minX }
+        if rect.minY < visible.minY { rect.origin.y = visible.minY }
+        if rect.maxY > visible.maxY { rect.origin.y = visible.maxY - rect.height }
+        return rect
+    }
+
+    private func placedTopPanelFrame(menu rect: NSRect, size: NSSize, extra: CGFloat) -> NSRect {
+        var frame = LoomMenuPresenter.topPanelFrame(menu: rect, size: size, extra: extra)
+        guard let visible = visibleBounds else { return frame }
+        if frame.maxX > visible.maxX { frame.origin.x = visible.maxX - frame.width }
+        if frame.minX < visible.minX { frame.origin.x = visible.minX }
+        return frame
     }
 
     private func install() {
