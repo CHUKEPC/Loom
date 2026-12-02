@@ -71,6 +71,8 @@ let xf = world.interpolatedTransform(box, alpha: 0.5)
 
 A step with nothing awake returns after the pair update.
 
+The contact pass reads each shape's current tight world bounds. The physics step refreshes them after integration and continuous collision. Shape insertion, changes to a compound body's centre of mass, teleports, and heightfield edits also refresh them before the next step. Fat bounds still control broad-phase tree updates and candidate order.
+
 ## Narrowphase
 
 - **Sphere and capsule** pairs are analytic: closest points between points and segments, with 2 points for parallel capsules.

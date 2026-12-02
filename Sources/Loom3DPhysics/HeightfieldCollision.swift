@@ -41,6 +41,7 @@ extension P3World {
         guard index >= 0, index < heightfields.count, heightfields[index] != nil else { return }
         heightfields[index]?.refit()
         let box = shapeAABB(id, sims[shape.body].transform)
+        shapes[id].tight = box
         if box != shape.fat {
             staticTree.move(shape.proxy, box)
             shapes[id].fat = box

@@ -186,6 +186,7 @@ struct P3ShapeData {
     var mask: UInt32
     var proxy: Int32
     var fat: P3AABB
+    var tight: P3AABB
     var userData: Int32
 }
 
@@ -678,7 +679,8 @@ public final class P3World {
         let lim = def.limits
         var data = P3ShapeData(body: body, next: sims[body].firstShape, kind: kind, flags: flags, tree: isStatic ? 0 : 1, poly: poly, radius: radius, halfHeight: halfHeight, local: local,
                                density: clampF(d.density, 0.001, 1000), friction: clampF(d.friction, 0, 10), restitution: clampF(d.restitution, 0, lim.maxRestitution),
-                               category: d.category, mask: d.mask, proxy: -1, fat: P3AABB(lower: .zero, upper: .zero), userData: d.userData)
+                               category: d.category, mask: d.mask, proxy: -1, fat: P3AABB(lower: .zero, upper: .zero),
+                               tight: P3AABB(lower: .zero, upper: .zero), userData: d.userData)
         let index: Int32
         if freeShapes.count > 0 {
             index = freeShapes[freeShapes.count - 1]
@@ -693,6 +695,7 @@ public final class P3World {
         let box = shapeAABB(index, sims[body].transform)
         let fat = isStatic ? box : box.inflated(p3AABBMargin)
         shapes[index].fat = fat
+        shapes[index].tight = box
         if isStatic {
             shapes[index].proxy = staticTree.insert(fat, data: index)
         } else {
@@ -784,10 +787,12 @@ public final class P3World {
             states[body].v += cross3(states[body].w, sim.c - oldWorldCenter)
         }
         s = sim.firstShape
+        let transform = sim.transform
         while s != -1 {
             let e = shapeExtent(s, sim.localCenter)
             sim.minExtent = min(sim.minExtent, e.0)
             sim.maxExtent = max(sim.maxExtent, e.1)
+            shapes[s].tight = shapeAABB(s, transform)
             s = shapes[s].next
         }
         if sim.minExtent == p3Huge { sim.minExtent = 0 }
@@ -1105,10 +1110,16 @@ public final class P3World {
         let sh = shapes.base
         if !sh[Int(c.shapeA)].fat.overlaps(sh[Int(c.shapeB)].fat) { return P3Collided.processed | P3Collided.disjoint }
         let sm = sims.base
-        let bodyXfA = sm[Int(c.bodyA)].transform, bodyXfB = sm[Int(c.bodyB)].transform
-        let xfA = bodyXfA.mul(sh[Int(c.shapeA)].local), xfB = bodyXfB.mul(sh[Int(c.shapeB)].local)
-        let near = shapeAABB(c.shapeA, bodyXfA).inflated(p3SpeculativeDistance).overlaps(shapeAABB(c.shapeB, bodyXfB))
-        let lm = near ? localManifold(c.shapeA, xfA, c.shapeB, xfB, scratch, &cp.pointee.sat) : P3LocalManifold()
+        let near = sh[Int(c.shapeA)].tight.inflated(p3SpeculativeDistance).overlaps(sh[Int(c.shapeB)].tight)
+        let xfA: P3Transform, lm: P3LocalManifold
+        if near {
+            xfA = sm[Int(c.bodyA)].transform.mul(sh[Int(c.shapeA)].local)
+            let xfB = sm[Int(c.bodyB)].transform.mul(sh[Int(c.shapeB)].local)
+            lm = localManifold(c.shapeA, xfA, c.shapeB, xfB, scratch, &cp.pointee.sat)
+        } else {
+            xfA = P3Transform()
+            lm = P3LocalManifold()
+        }
         if c.flags & P3ContactFlags.sensor != 0 {
             var touching = false
             for k in 0..<lm.count where lm.point(k).separation <= 0 { touching = true }
@@ -1253,7 +1264,9 @@ public final class P3World {
                 var moved: UInt8 = 0
                 var s = sm[i].firstShape
                 while s != -1 {
-                    if !sh[Int(s)].fat.contains(shapeAABB(s, xf)) { moved = 1; break }
+                    let box = shapeAABB(s, xf)
+                    sh[Int(s)].tight = box
+                    if !sh[Int(s)].fat.contains(box) { moved = 1 }
                     s = sh[Int(s)].next
                 }
                 results[k] = moved
@@ -1276,18 +1289,19 @@ public final class P3World {
             if result == 2 {
                 fast.append(awakeList[k])
             } else if result == 1 {
-                updateBodyAABBs(awakeList[k], dt: dt)
+                updateBodyAABBs(awakeList[k], dt: dt, reuseTight: true)
             }
         }
     }
 
-    func updateBodyAABBs(_ body: Int32, dt: Float = 0, force: Bool = false) {
+    func updateBodyAABBs(_ body: Int32, dt: Float = 0, force: Bool = false, reuseTight: Bool = false) {
         let xf = sims[body].transform
         let d = 2 * dt * states[body].v
         let isStatic = sims[body].type == .static
         var s = sims[body].firstShape
         while s != -1 {
-            let box = shapeAABB(s, xf)
+            let box = reuseTight ? shapes[s].tight : shapeAABB(s, xf)
+            if !reuseTight { shapes[s].tight = box }
             if force || !shapes[s].fat.contains(box) {
                 if isStatic {
                     shapes[s].fat = box

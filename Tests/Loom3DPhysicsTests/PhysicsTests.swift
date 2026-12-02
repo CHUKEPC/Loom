@@ -25,6 +25,37 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertFalse(w.isAwake(b))
     }
 
+    func testCachedContactBoundsTrackMassChangesTeleportsAndTerrainEdits() {
+        let w = world()
+        let body = w.createBody(.init(position: V3(2, 4, 2)))
+        let box = w.addShape(body, .box(halfExtents: V3(0.2, 0.3, 0.4)))
+        var offset = P3ShapeDef()
+        offset.position = V3(0.35, 0.13, 0.21)
+        let sphere = w.addShape(body, .sphere(radius: 0.3), offset)
+        let ground = w.createBody(.init(type: .static))
+        let samples = P3HeightSamples(Array(repeating: 0, count: 25), columns: 5, rows: 5)
+        let patch = w.addHeightfield(ground, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())[0]
+        func checkBounds(_ shape: Int32, _ body: Int32) {
+            XCTAssertEqual(w.shapes[shape].tight, w.shapeAABB(shape, w.transform(body)))
+        }
+        checkBounds(box, body)
+        checkBounds(sphere, body)
+        w.setTransform(body, position: V3(2.1, 2, 2.2), rotation: simd_quatf(angle: 0.35, axis: V3(1, 0, 0)))
+        checkBounds(box, body)
+        checkBounds(sphere, body)
+        w.setLinearVelocity(body, V3(0, -200, 0))
+        run(w, 1)
+        checkBounds(box, body)
+        checkBounds(sphere, body)
+        samples.setHeight(0.6, at: 12)
+        w.refitHeightfield(patch)
+        checkBounds(patch, ground)
+        w.setTransform(ground, position: V3(0, -0.1, 0), rotation: p3Identity)
+        checkBounds(patch, ground)
+        run(w, 6)
+        XCTAssertGreaterThan(w.touchingContactCount, 0)
+    }
+
     func testPreparedHeightRangesMatchRefitsAtSignedScaleAndTileEdges() {
         let samples = P3HeightSamples((0..<(34 * 40)).map { Float(($0 * 31) % 113 - 56) / 5 }, columns: 34, rows: 40, step: 0.37)
         let ranges = samples.patchHeightRanges()
