@@ -99,15 +99,20 @@ extension LoomView: NSViewToolTipOwner {
     }
 
     private func setTooltips(_ found: [(CGRect, String)]) {
-        if found.count == tooltipRects.count, zip(found, tooltipRects).allSatisfy({ $0.0 == $1 }) {
-            for (i, tag) in tooltipTags.enumerated() { tooltipTexts[tag] = found[i].1 }
-            return
+        var prefix = 0
+        while prefix < found.count, prefix < tooltipRects.count, found[prefix].0 == tooltipRects[prefix] {
+            tooltipTexts[tooltipTags[prefix]] = found[prefix].1
+            prefix += 1
         }
-        for tag in tooltipTags { removeToolTip(tag) }
-        tooltipTags.removeAll(keepingCapacity: true)
-        tooltipTexts.removeAll(keepingCapacity: true)
-        tooltipRects = found.map { $0.0 }
-        for (rect, text) in found {
+        guard prefix != found.count || prefix != tooltipRects.count else { return }
+        for tag in tooltipTags[prefix...] {
+            removeToolTip(tag)
+            tooltipTexts.removeValue(forKey: tag)
+        }
+        tooltipTags.removeSubrange(prefix...)
+        tooltipRects.removeSubrange(prefix...)
+        for (rect, text) in found[prefix...] {
+            tooltipRects.append(rect)
             let tag = addToolTip(rect, owner: self, userData: nil)
             tooltipTags.append(tag)
             tooltipTexts[tag] = text
