@@ -277,7 +277,7 @@ extension LoomEditorView {
         lastCompileFailed = problem != nil
         statusLineText = problem.map { "✗ \($0)" } ?? "✓ \((text as NSString).length) characters"
         diagnostics = problem.map { [LoomCompilation.Failure(message: $0)] } ?? []
-        syncDiagnosticMarks(isError: problem != nil)
+        _ = syncDiagnosticMarks(in: text, isError: problem != nil)
         syncChromeBars()
         onCompilation?(self)
         notifyEditorObservers(.compiled)

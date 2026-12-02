@@ -348,10 +348,11 @@ extension LoomEditorView {
 
     func updateDiagnostics(_ values: [LoomCompilation.Failure], isError: Bool = false) {
         diagnostics = values
-        diagnosticSource = source
+        let currentText = source
+        diagnosticSource = currentText
         diagnosticIndex = 0
-        syncDiagnosticMarks(isError: isError)
-        refreshDiagnosticsView()
+        let quickFixAvailability = syncDiagnosticMarks(in: currentText, isError: isError)
+        refreshDiagnosticsView(quickFixAvailability: quickFixAvailability)
     }
 
     func jumpToDiagnostic() {
@@ -376,9 +377,14 @@ extension LoomEditorView {
     }
 
     func quickFix(for failure: LoomCompilation.Failure) -> (NSRange, String)? {
-        guard failure.line > 0, diagnosticSource == source else { return nil }
-        let text = source as NSString
-        let location = LoomSyntax.range(source, line: failure.line, column: failure.column).location
+        guard failure.line > 0 else { return nil }
+        let currentText = source
+        guard diagnosticSource == currentText else { return nil }
+        return quickFix(for: failure, in: currentText as NSString,
+                        location: LoomSyntax.range(currentText, line: failure.line, column: failure.column).location)
+    }
+
+    func quickFix(for failure: LoomCompilation.Failure, in text: NSString, location findLocation: @autoclosure () -> Int) -> (NSRange, String)? {
         let replacement: (String, String)
         if failure.message.hasPrefix("padding after a fixed .frame") {
             replacement = ("padding", "margin")
@@ -392,6 +398,7 @@ extension LoomEditorView {
         } else {
             return nil
         }
+        let location = findLocation()
         let offset = location < text.length && text.character(at: location) == 46 ? location + 1 : location
         let range = NSRange(location: offset, length: replacement.0.utf16.count)
         guard NSMaxRange(range) <= text.length, text.substring(with: range) == replacement.0 else { return nil }

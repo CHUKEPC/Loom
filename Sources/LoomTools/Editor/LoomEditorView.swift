@@ -1412,7 +1412,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         testsHost.flush()
     }
 
-    func refreshDiagnosticsView() {
+    func refreshDiagnosticsView(quickFixAvailability: [Bool]? = nil) {
         let isError = lastCompileFailed
         let rows: [Value] = diagnostics.enumerated().map { index, failure in
             let loc = failure.line > 0 ? "\(failure.line):\(failure.column)" : ""
@@ -1421,7 +1421,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
                 "location": .string(loc),
                 "message": .string(failure.message),
                 "isError": .bool(isError),
-                "hasQuickFix": .bool(!failure.transient && quickFix(for: failure) != nil),
+                "hasQuickFix": .bool(quickFixAvailability?[index] ?? (!failure.transient && quickFix(for: failure) != nil)),
             ]))
         }
         diagnosticsHost.set("items", .list(rows))
@@ -1861,19 +1861,24 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
     }
 
-    func syncDiagnosticMarks(isError: Bool) {
-        let currentText = source
+    func syncDiagnosticMarks(in currentText: String, isError: Bool) -> [Bool] {
+        let text = currentText as NSString
+        let located = diagnostics.enumerated().filter { $0.element.line > 0 }
+        let ranges = LoomSyntax.diagnosticRanges(currentText, locations: located.map { ($0.element.line, $0.element.column) })
         var marks: [CodeDiagnosticMark] = []
         var lines: [Int: Bool] = [:]
-        for failure in diagnostics where failure.line > 0 {
-            let range = LoomSyntax.range(currentText, line: failure.line, column: failure.column)
-            marks.append(CodeDiagnosticMark(line: failure.line, column: failure.column, range: range, message: failure.message, isError: isError, hasQuickFix: !failure.transient && quickFix(for: failure) != nil))
+        var quickFixAvailability = Array(repeating: false, count: diagnostics.count)
+        for ((index, failure), range) in zip(located, ranges) {
+            let hasQuickFix = !failure.transient && quickFix(for: failure, in: text, location: range.location) != nil
+            marks.append(CodeDiagnosticMark(line: failure.line, column: failure.column, range: range, message: failure.message, isError: isError, hasQuickFix: hasQuickFix))
             lines[failure.line] = (lines[failure.line] ?? false) || isError
+            quickFixAvailability[index] = hasQuickFix
         }
         codeView.diagnosticMarks = marks
         ruler.errorLine = isError ? marks.first?.line : nil
         ruler.diagnosticLines = lines
         minimap.diagnostics = marks
+        return quickFixAvailability
     }
 
     private func selectDiagnostic(onLine line: Int) {

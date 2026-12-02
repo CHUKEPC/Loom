@@ -103,14 +103,39 @@ public enum LoomSyntax {
             }
             lineStart = utf8.index(after: newline)
         }
-        var offset = lineStart.utf16Offset(in: source)
-        for (index, ch) in source[lineStart...].enumerated() {
+        return diagnosticRange(source[lineStart...], in: source as NSString, offset: lineStart.utf16Offset(in: source), column: column)
+    }
+
+    package static func diagnosticRanges(_ source: String, locations: [(line: Int, column: Int)]) -> [NSRange] {
+        if locations.count <= 1 { return locations.map { range(source, line: $0.line, column: $0.column) } }
+        let utf8 = source.utf8
+        let text = source as NSString
+        var lineStarts = [(index: utf8.startIndex, offset: 0)]
+        var reachedEnd = false
+        return locations.map { location in
+            guard location.line > 0 else { return NSRange(location: 0, length: 0) }
+            while lineStarts.count < location.line && !reachedEnd {
+                guard let last = lineStarts.last, let newline = utf8[last.index...].firstIndex(of: 10) else {
+                    reachedEnd = true
+                    break
+                }
+                let start = utf8.index(after: newline)
+                lineStarts.append((start, last.offset + source[last.index..<start].utf16.count))
+            }
+            guard location.line <= lineStarts.count else { return NSRange(location: text.length, length: 1) }
+            let start = lineStarts[location.line - 1]
+            return diagnosticRange(source[start.index...], in: text, offset: start.offset, column: location.column)
+        }
+    }
+
+    private static func diagnosticRange(_ suffix: Substring, in text: NSString, offset startOffset: Int, column: Int) -> NSRange {
+        var offset = startOffset
+        for (index, ch) in suffix.enumerated() {
             if index + 1 == column || ch == "\n" || ch == "\r\n" { break }
             offset += ch.utf16.count
         }
-        let ns = source as NSString
         var end = offset
-        while end < ns.length, let scalar = Unicode.Scalar(ns.character(at: end)), CharacterSet.alphanumerics.contains(scalar) { end += 1 }
+        while end < text.length, let scalar = Unicode.Scalar(text.character(at: end)), CharacterSet.alphanumerics.contains(scalar) { end += 1 }
         return NSRange(location: offset, length: max(1, end - offset))
     }
 
