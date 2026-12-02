@@ -163,7 +163,10 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var pendingSignature: DispatchWorkItem?
     private var compileRevision = 0
     private var highlightRevision = 0
-    var compilation: EditorCompilation?
+    var compilation: EditorCompilation? {
+        didSet { cachedDisassembly = nil }
+    }
+    private var cachedDisassembly: String?
     var blockedCompilation: EditorCompilation?
     static let liveEditors = NSHashTable<LoomEditorView>.weakObjects()
     private lazy var consentGate: LoomChromeHostView = {
@@ -1422,12 +1425,21 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         diagnosticsHost.flush()
     }
 
+    func disassemblyText() -> String? {
+        guard let compilation else { return nil }
+        if let cachedDisassembly { return cachedDisassembly }
+        let text = DemoArtifacts.disassembly(compilation.document, bytes: compilation.bytes)
+        cachedDisassembly = text
+        return text
+    }
+
     func refreshBytecodeView() {
-        guard let compilation else {
-            bytecodeView.string = "Compile a Loom document to inspect its bytecode."
-            return
+        let text = disassemblyText() ?? "Compile a Loom document to inspect its bytecode."
+        if bytecodeView.string.utf8.elementsEqual(text.utf8) {
+            bytecodeView.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+        } else {
+            bytecodeView.string = text
         }
-        bytecodeView.string = DemoArtifacts.disassembly(compilation.document, bytes: compilation.bytes)
     }
 
     var fileDisplayName: String {

@@ -23,7 +23,7 @@ The browser lives in `Sources/LoomTools/Gallery/`; a host opens it from its deve
 | Live store | Live store | Click **Write to store**, then set `tools.count` to a JSON number in the pane. The preview updates through `store.watch`. |
 | Sources & network | Sources & network | Change the clock interval and watch the source arguments and last slot value. On host data pages the pane also displays the host’s read limits. |
 | Timers & async | Timers & async | Schedule a timer and start an await. The pane shows pending work and can cancel it. |
-| Bytecode | Bytecode | Read the expression and action instructions and export or open a `.loomb` file. |
+| Bytecode | Bytecode | Read the expression and action instructions and export or open a `.loomb` file. Reopening the pane reuses the rendered disassembly until the editor compiles another document. |
 | Diagnostics | Diagnostics | Select the fixed-frame padding warning and click **Apply quick fix** to replace padding with margin. A uniquely matched single-character view or modifier typo also offers a fix. |
 | Snapshots | Snapshots | Capture the card, use that capture as the golden, and change its color. Capture again and compare. Goldens can also be loaded from PNG. |
 | Record & replay | Record & replay | Record two increments, stop, and replay. **Export test** writes a `.test.loom` next to the matching `.loom` document. Run it with `loomc test`. |

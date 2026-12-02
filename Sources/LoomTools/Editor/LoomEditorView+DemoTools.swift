@@ -30,8 +30,7 @@ extension LoomEditorView {
         case .tree: return tree.rows.joined(separator: "\n")
         case .journal: return journalView.string
         case .profile: return profileView.string
-        case .bytecode:
-            return compilation.map { DemoArtifacts.disassembly($0.document, bytes: $0.bytes) } ?? ""
+        case .bytecode: return disassemblyText() ?? ""
         case .diagnostics:
             return diagnostics.isEmpty ? "No compiler diagnostics" : diagnostics.enumerated().map { index, failure in
                 "\(index + 1). \(failure)\(quickFix(for: failure) == nil ? "" : "\n   Quick fix available")"
