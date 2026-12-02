@@ -50,6 +50,7 @@ struct GLTFDocument {
     var skinJointMap: [[UInt16]] = []
     var textures: [ModelPreviewPayload.Texture] = []
     var textureForImage: [Int: Int32] = [:]
+    private var metalRoughAverages: [Int: (Float, Float)] = [:]
     var textureBytes = 0
     var vertexTotal = 0
     var triangleTotal = 0
@@ -503,8 +504,10 @@ struct GLTFDocument {
         return index
     }
 
-    private func averageMetalRough(_ ti: Int) throws -> (Float, Float)? {
-        guard let ii = imageIndex(forTexture: ti), let data = try imageData(ii),
+    private mutating func averageMetalRough(_ ti: Int) throws -> (Float, Float)? {
+        guard let ii = imageIndex(forTexture: ti) else { return nil }
+        if let cached = metalRoughAverages[ii] { return cached }
+        guard let data = try imageData(ii),
               let small = GLTFImages.rgba(data, maxDimension: 32, maxSourcePixels: options.maxSourceImagePixels) else { return nil }
         var g: Float = 0, b: Float = 0
         guard (1...32).contains(small.width), (1...32).contains(small.height) else { return nil }
@@ -515,7 +518,12 @@ struct GLTFDocument {
             b += Float(small.pixels[offset + 2])
         }
         let scale = 1 / (255 * Float(max(1, pixels)))
-        return (g * scale, b * scale)
+        let averages = (g * scale, b * scale)
+        let image = imagesJSON[ii]
+        if options.resolveURI == nil || image["bufferView"] != nil || J.string(image["uri"])?.hasPrefix("data:") == true {
+            metalRoughAverages[ii] = averages
+        }
+        return averages
     }
 }
 

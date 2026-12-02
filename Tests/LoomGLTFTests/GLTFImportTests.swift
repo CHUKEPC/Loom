@@ -1,5 +1,7 @@
 import XCTest
 import simd
+import CoreGraphics
+import ImageIO
 import LoomModelPayload
 import Loom3D
 @testable import LoomGLTF
@@ -67,6 +69,51 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertTrue(GLTFImporter.isGLB(slice))
         XCTAssertEqual(try GLTFImporter.payload(from: slice, options: .plugin),
                        try GLTFImporter.payload(from: glb, options: .plugin))
+    }
+
+    func testSharedMaterialImageKeepsFactorsAndExternalResolverBehavior() throws {
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                             bytesPerRow: 4, space: colorSpace,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 0, green: 0.5, blue: 0.25, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        let png = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png as CFMutableData, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        var w = triangleWriter()
+        let texture = w.image(png: png as Data)
+        w.textures.append(["source": 0])
+        w.materials = [
+            ["pbrMetallicRoughness": ["metallicRoughnessTexture": ["index": texture]]],
+            ["pbrMetallicRoughness": ["metallicRoughnessTexture": ["index": texture + 1],
+                                      "metallicFactor": 0.5, "roughnessFactor": 0.25]],
+        ]
+        let primitive = try XCTUnwrap((w.meshes[0]["primitives"] as? [[String: Any]])?.first)
+        var first = primitive, second = primitive
+        first["material"] = 0
+        second["material"] = 1
+        w.meshes[0]["primitives"] = [first, second]
+        let payload = try GLTFImporter.payload(from: w.glb())
+        XCTAssertEqual(payload.materials.count, 2)
+        XCTAssertEqual(payload.materials[0].roughness, 128.0 / 255, accuracy: 0.01)
+        XCTAssertEqual(payload.materials[0].metalness, 64.0 / 255, accuracy: 0.01)
+        XCTAssertEqual(payload.materials[1].roughness, payload.materials[0].roughness * 0.25)
+        XCTAssertEqual(payload.materials[1].metalness, payload.materials[0].metalness * 0.5)
+
+        w.images[0] = ["uri": "surface.png"]
+        var options = GLTFImportOptions.standard
+        var resolutions = 0
+        options.resolveURI = { filename in
+            XCTAssertEqual(filename, "surface.png")
+            resolutions += 1
+            return png as Data
+        }
+        let external = try GLTFImporter.payload(from: w.glb(), options: options)
+        XCTAssertEqual(external.encoded(), payload.encoded())
+        XCTAssertEqual(resolutions, 2)
     }
 
     func testEmbeddedGLTFMatchesGLB() throws {
