@@ -93,11 +93,8 @@ public enum LoomTextMerge {
         let offset = limit + 1
         var v = [Int32](repeating: 0, count: 2 * limit + 3)
         var trace: [Int32] = []
-        var starts: [Int] = []
-        var finished = false
+        var distance: Int?
         search: for d in 0 ... limit {
-            starts.append(trace.count)
-            trace.append(contentsOf: v[(offset - d - 1) ... (offset + d + 1)])
             var k = -d
             while k <= d {
                 var x: Int
@@ -112,21 +109,22 @@ public enum LoomTextMerge {
                     y += 1
                 }
                 v[offset + k] = Int32(x)
+                trace.append(Int32(x))
                 if x >= n, y >= m {
-                    finished = true
+                    distance = d
                     break search
                 }
                 k += 2
             }
         }
-        guard finished else { return nil }
+        guard let distance else { return nil }
         var script: [Edit] = []
         script.reserveCapacity(n + m)
         var x = n
         var y = m
-        for d in stride(from: starts.count - 1, through: 0, by: -1) {
-            let base = starts[d]
-            func value(_ k: Int) -> Int { Int(trace[base + k + d + 1]) }
+        for d in stride(from: distance, through: 0, by: -1) {
+            let previousRow = d * (d - 1) / 2
+            func value(_ diagonal: Int) -> Int { Int(trace[previousRow + (diagonal + d - 1) / 2]) }
             let k = x - y
             let previousK: Int
             if k == -d || (k != d && value(k - 1) < value(k + 1)) {
