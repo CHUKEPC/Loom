@@ -433,8 +433,32 @@ extension Reader {
     mutating func floats(max: Int) throws -> [Float] {
         let n = try uint(max: max)
         guard n <= (bytes.count - pos) / 4 else { throw fail("floats past end") }
+        if n >= 64, #available(macOS 10.14.4, *) {
+            let end = pos + n * 4
+            let out = Self.decodeFloats(bytes[pos..<end], count: n)
+            pos = end
+            return out
+        }
         var out = [Float](repeating: 0, count: n)
         for i in 0..<n { out[i] = try float() }
         return out
+    }
+
+    @available(macOS 10.14.4, *)
+    @inline(never)
+    private static func decodeFloats(_ bytes: ArraySlice<UInt8>, count: Int) -> [Float] {
+        let input = bytes.span
+        var result = ContiguousArray<Float>(repeating: 0, count: count)
+        do {
+            var output = result.mutableSpan
+            var offset = 0
+            for i in 0..<count {
+                let bits = UInt32(input[offset]) | UInt32(input[offset + 1]) << 8 |
+                    UInt32(input[offset + 2]) << 16 | UInt32(input[offset + 3]) << 24
+                output[i] = Float(bitPattern: bits)
+                offset += 4
+            }
+        }
+        return Array(result)
     }
 }

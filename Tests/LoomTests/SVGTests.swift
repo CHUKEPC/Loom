@@ -32,6 +32,37 @@ final class SVGTests: XCTestCase {
         XCTAssertTrue(runtime.root.style.vector === decoded.vectors[0])
     }
 
+    func testVectorFloatArraysPreserveBitPatterns() throws {
+        let negativeZero = Float(bitPattern: 0x8000_0000)
+        let coordinates: [Float] = [negativeZero, 0.125, -2.75, .leastNonzeroMagnitude]
+        for repetitions in [1, 33] {
+            var content = VectorContent()
+            content.width = 32
+            content.height = 32
+            content.viewBox = [0, 0, 32, 32]
+            for _ in 0..<repetitions { content.points += coordinates }
+            content.verbs = [VectorVerb.move.rawValue] + Array(repeating: VectorVerb.line.rawValue, count: content.pointCount - 1)
+            content.transforms = [1, negativeZero, 0, 1, -3.25, 0.5]
+            content.dashes = [negativeZero, 1.5, 2.25]
+            var node = VectorNode()
+            node.end = 1
+            node.verbCount = Int32(content.verbs.count)
+            node.transform = 0
+            node.stroke = .current
+            node.dashCount = Int32(content.dashes.count)
+            content.nodes = [node]
+
+            let source = LoomVector(content)
+            let bytes = source.encoded()
+            let decoded = try LoomVector.decode(bytes)
+            XCTAssertEqual(decoded.content.points.map(\.bitPattern), content.points.map(\.bitPattern))
+            XCTAssertEqual(decoded.content.transforms.map(\.bitPattern), content.transforms.map(\.bitPattern))
+            XCTAssertEqual(decoded.content.dashes.map(\.bitPattern), content.dashes.map(\.bitPattern))
+            XCTAssertEqual(decoded.digest, source.digest)
+            XCTAssertEqual(decoded.encoded(), bytes)
+        }
+    }
+
     func testDocumentsWithoutSvgKeepFormatFour() throws {
         let data = try LoomCompiler.compile("Text(\"a\")").encoded()
         XCTAssertEqual(data[4], 4)
