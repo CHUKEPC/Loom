@@ -74,6 +74,12 @@ final class LanguageFeaturesTests: XCTestCase {
 
         XCTAssertTrue(runtime.handle("sortRows", [[[2, 3], [1]], "count"]))
         XCTAssertEqual(runtime.value(of: "result"), [[1], [2, 3]])
+
+        let names: [Value] = ["b", ["upper": "A", "lower": "a"], "A", "a", "B"]
+        for field in ["upper", "lower"] {
+            XCTAssertTrue(runtime.handle("sortRows", [.list(names), .string(field)]))
+            XCTAssertEqual(runtime.value(of: "result"), .list([names[1], names[2], names[3], names[0], names[4]]))
+        }
     }
 
     func testTypedRecordsAndEnumCases() throws {

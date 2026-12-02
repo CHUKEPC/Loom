@@ -1185,6 +1185,9 @@ public enum VM {
             guard let l = a0.asList else { return .null }
             guard args.count > 1 else { return .list(l.sorted { (compare($0, $1) ?? 0) < 0 }) }
             let site = LoomFieldSite.make(a1.text)
+            if (site.name == "upper" || site.name == "lower"), l.contains(where: { $0.asString != nil }) {
+                return .list(l.sorted { (compare(field($0, site), field($1, site)) ?? 0) < 0 })
+            }
             let keys = l.map { field($0, site) }
             let order = l.indices.sorted { (compare(keys[$0], keys[$1]) ?? 0) < 0 }
             return .list(order.map { l[$0] })
