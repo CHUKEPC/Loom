@@ -242,6 +242,34 @@ final class Loom3DTests: XCTestCase {
         XCTAssertEqual(query(10), .null)
     }
 
+    func testNavmeshConnectivityChangesWhenABridgeMoves() throws {
+        let v = try view("""
+        import g3d
+        state bridgeZ = 4
+        state route = null
+        on probe() { route = g3d.navPath(0, 0, 0, 4, 0, 0) }
+        Scene3D(shadows: false) {
+            Mesh(.box).size([2, 1, 2]).position([0, -0.5, 0]).navmesh()
+            Mesh(.box).size([2, 1, 2]).position([2, -0.5, bridgeZ]).navmesh()
+            Mesh(.box).size([2, 1, 2]).position([4, -0.5, 0]).navmesh()
+        }.frame(width: 320, height: 240)
+        """)
+        XCTAssertTrue(v.handle("probe"))
+        XCTAssertEqual(v.runtime.value(of: "route"), .null)
+
+        v.runtime.set("bridgeZ", .int(0))
+        v.updateNow()
+        XCTAssertTrue(v.handle("probe"))
+        let connected = try XCTUnwrap(v.runtime.value(of: "route")?.asList)
+        XCTAssertEqual(connected.first?.asList?.compactMap(\.asDouble), [0, 0, 0])
+        XCTAssertEqual(connected.last?.asList?.compactMap(\.asDouble), [4, 0, 0])
+
+        v.runtime.set("bridgeZ", .int(-4))
+        v.updateNow()
+        XCTAssertTrue(v.handle("probe"))
+        XCTAssertEqual(v.runtime.value(of: "route"), .null)
+    }
+
     func testTweensFollowTheAnimationModifier() throws {
         let v = try view("""
         state x = 0

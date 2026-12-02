@@ -27,6 +27,8 @@ public final class LoomNavMesh {
     private(set) var linkMid: [SIMD3<Float>] = []
     public private(set) var portalCount = 0
 
+    private var components: [UInt16] = []
+
     private var gridOriginX: Float = 0
     private var gridOriginZ: Float = 0
     private var gridCell: Float = 1
@@ -65,6 +67,7 @@ public final class LoomNavMesh {
         closedStamps = [UInt32](repeating: 0, count: count)
         visitStamps = [UInt32](repeating: 0, count: count)
         chain.reserveCapacity(count + 1)
+        buildComponents(pending: &chain)
         portalLefts.reserveCapacity(count + 2)
         portalRights.reserveCapacity(count + 2)
         heap.reserve(linkTarget.count + 16)
@@ -372,6 +375,30 @@ public final class LoomNavMesh {
         linkMid = mids
     }
 
+    private func buildComponents(pending: inout [Int32]) {
+        var components = [UInt16](repeating: .max, count: polygonCount)
+        var remaining = polygonCount
+        for start in components.indices where components[start] == .max {
+            let component = UInt16(start)
+            components[start] = component
+            remaining -= 1
+            pending.append(Int32(start))
+            while remaining > 0, let vertex = pending.popLast() {
+                let polygon = Int(vertex)
+                for link in Int(linkFirst[polygon])..<Int(linkFirst[polygon + 1]) {
+                    let next = linkTarget[link]
+                    if components[Int(next)] == .max {
+                        components[Int(next)] = component
+                        remaining -= 1
+                        pending.append(next)
+                    }
+                }
+            }
+        }
+        pending.removeAll(keepingCapacity: true)
+        self.components = components
+    }
+
     private func portal(_ a1: SIMD3<Float>, _ b1: SIMD3<Float>, _ a2: SIMD3<Float>, _ b2: SIMD3<Float>,
                         length: Float, unit: SIMD2<Float>) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
         let weldSquared = weld * weld
@@ -560,7 +587,8 @@ public final class LoomNavMesh {
             path.append(goal.point)
             return true
         }
-        guard search(from: start.polygon, startPoint: start.point, to: goal.polygon, goalPoint: goal.point) else { return false }
+        guard components[start.polygon] == components[goal.polygon],
+              search(from: start.polygon, startPoint: start.point, to: goal.polygon, goalPoint: goal.point) else { return false }
         funnel(start: start.point, goal: goal.point, into: &path)
         return true
     }

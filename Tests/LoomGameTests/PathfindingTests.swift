@@ -418,6 +418,22 @@ final class PathfindingTests: XCTestCase {
         XCTAssertEqual(welded.portalCount, 1)
     }
 
+    func testNavMeshRoutesBetweenConnectedPolygonsOnly() {
+        let tiles = (0..<32).map { x in rect(Float(x), 0, Float(x + 1), 1) }
+        let upper = rect(0, 0, 32, 1, y: 2)
+        let mesh = LoomNavMesh(polygons: tiles + [upper])
+        var path: [SIMD3<Float>] = []
+        let start = SIMD3<Float>(0.5, 0, 0.5), goal = SIMD3<Float>(31.5, 0, 0.5)
+        XCTAssertTrue(mesh.findPath(from: start, to: goal, into: &path))
+        XCTAssertEqual(path.first, start)
+        XCTAssertEqual(path.last, goal)
+        XCTAssertFalse(mesh.findPath(from: start, to: SIMD3(31.5, 2, 0.5), into: &path))
+        XCTAssertTrue(path.isEmpty)
+        XCTAssertTrue(mesh.findPath(from: goal, to: start, into: &path))
+        XCTAssertEqual(path.first, goal)
+        XCTAssertEqual(path.last, start)
+    }
+
     func testNavMeshStepHeightAgainstClimb() {
         let lowStep = LoomNavMesh(polygons: [rect(0, 0, 1, 1), rect(1, 0, 2, 1, y: 0.3)])
         XCTAssertEqual(lowStep.portalCount, 1)

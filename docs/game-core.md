@@ -195,7 +195,7 @@ Sprite("heroSheet").offset(x: 40, y: 100)
 ## Pathfinding
 
 - `p2d.path(x1, y1, x2, y2, diagonal?)` runs A* over the first `Tilemap`'s blocked grid (solid and slope tiles block) and returns the smoothed path as `[[x, y], …]` tile centres in container points, or nil. Diagonal moves never cut corners. For a horizontal or vertical visibility check, the smoother scans the matching row or column span, including both endpoints. The search budget is 65 536 expanded cells for untrusted documents; `LoomGridPathfinder` reuses its buffers, so repeated queries don't allocate.
-- `.navmesh()` on 3D nodes adds their top faces (boxes and planes exactly, other meshes their bounding box top) to the scene's navmesh; faces that share edges or touch within 5 cm connect, steps up to 0.35 units count as connected. `g3d.navPath(x1, y1, z1, x2, y2, z2)` returns the funnel-smoothed corner list, `g3d.navNearest(x, y, z)` the closest point on the mesh, and `g3d.navigate(id, x, y, z, speed?)` walks a `.body3d(.character)` along the path on physics steps and fires `on arrive3d(id)`; `g3d.walk` cancels it. The mesh rebuilds only when a `.navmesh()` node moves.
+- `.navmesh()` on 3D nodes adds their top faces (boxes and planes exactly, other meshes their bounding box top) to the scene's navmesh; faces that share edges or touch within 5 cm connect, steps up to 0.35 units count as connected. `g3d.navPath(x1, y1, z1, x2, y2, z2)` returns the funnel-smoothed corner list, `g3d.navNearest(x, y, z)` the closest point on the mesh, and `g3d.navigate(id, x, y, z, speed?)` walks a `.body3d(.character)` along the path on physics steps and fires `on arrive3d(id)`; `g3d.walk` cancels it. Moving a `.navmesh()` node rebuilds the mesh and its component labels.
 
 ## Write your own physics in Loom
 
@@ -266,7 +266,8 @@ The Loom Demo page Loom3D → Flight puts these together. Tests: `Tests/Loom3DTe
 
 - Game logic in `.loom` is interpreted, so per-entity math costs two to three orders of magnitude more than the same Swift; keep it to what the frame needs (a few hundred entities at 120 Hz). Small vector functions are inlined and their list literals folded away, element and field writes (`ents[i].x = …`, `append`, `remove`) edit the list in place in O(1), and `app` documents get 4M expression steps per evaluation.
 - Hot paths don't allocate: the clock, camera rig, sprite animator and platformer step are value types updated in place; `castBox` uses the world's query scratch; `LoomGridPathfinder` reuses its buffers; sprite and tile rendering only touch layers whose frame or chunk changed.
-- Tile colliders and bitmaps are built per 16 × 16 chunk, so `p2d.setTile` rebuilds one chunk. Chunks on the same tilemap reuse the tileset collision lookup. The navmesh rebuilds only when a `.navmesh()` node moves.
+- Tile colliders and bitmaps are built per 16 × 16 chunk, so `p2d.setTile` rebuilds one chunk. Chunks on the same tilemap reuse the tileset collision lookup.
+- While building the navmesh, Loom groups polygons connected by portals. Routes between disconnected groups return before A* search.
 - A world with nothing awake, no platformer, no `fixedTick` handler, no playing sprite and a settled camera costs nothing per frame.
 - Engine solver costs are measured with `loom2dbench` and `loom3dphysbench` ([Loom2D](loom2d.md#benchmarks-and-profiling), [Loom3D physics](loom3d-physics.md#bench-and-tests)).
 
