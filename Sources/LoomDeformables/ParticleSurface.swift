@@ -6,14 +6,34 @@ public struct ParticleSurface {
     public let category: UInt32
     public let mask: UInt32
 
-    private let positions: [SIMD3<Float>]
+    private struct Edge {
+        let origin: SIMD3<Float>
+        let offset: SIMD3<Float>
+        let normal: SIMD3<Float>
+        let endY: Float
+        let squaredLength: Float
+
+        init(from origin: SIMD3<Float>, to end: SIMD3<Float>) {
+            self.origin = origin
+            self.endY = end.y
+            let offset = end - origin
+            self.offset = offset
+            let squaredLength = simd_length_squared(offset)
+            self.squaredLength = squaredLength
+            self.normal = squaredLength > 1e-12 ? SIMD3(offset.y, -offset.x, 0) / squaredLength.squareRoot() : .zero
+        }
+    }
+
+    private let edges: [Edge]
     private let faces: [SIMD3<Float>]
     private let anchors: [SIMD3<Float>]
 
     public init?(_ body: ParticleBody) {
         guard body.kind == .soft else { return nil }
         let points = body.positions
-        positions = points
+        edges = body.triangles.isEmpty ? points.indices.map { index in
+            Edge(from: points[index], to: points[index + 1 == points.count ? 0 : index + 1])
+        } : []
         (lower, upper) = body.bounds
         category = body.category
         mask = body.mask
@@ -47,18 +67,17 @@ public struct ParticleSurface {
         var distanceSquared = Float.infinity
         var normal = SIMD3<Float>.zero
         var closest = point
-        for i in positions.indices {
-            let a = positions[i], b = positions[(i + 1) % positions.count], edge = b - a
-            if (a.y > point.y) != (b.y > point.y),
-               point.x < a.x + edge.x * (point.y - a.y) / edge.y { inside.toggle() }
-            let denominator = simd_length_squared(edge)
-            guard denominator > 1e-12 else { continue }
-            let t = min(max(simd_dot(point - a, edge) / denominator, 0), 1)
-            let candidate = a + t * edge
+        for edge in edges {
+            let a = edge.origin, offset = edge.offset
+            if (a.y > point.y) != (edge.endY > point.y),
+               point.x < a.x + offset.x * (point.y - a.y) / offset.y { inside.toggle() }
+            guard edge.squaredLength > 1e-12 else { continue }
+            let t = min(max(simd_dot(point - a, offset) / edge.squaredLength, 0), 1)
+            let candidate = a + t * offset
             let squared = simd_distance_squared(point, candidate)
             if squared < distanceSquared {
                 distanceSquared = squared
-                normal = SIMD3(edge.y, -edge.x, 0) / denominator.squareRoot()
+                normal = edge.normal
                 closest = candidate
             }
         }

@@ -62,6 +62,8 @@ Scene3D(camera: .ortho(size: 9, position: [5, 4, 10], target: [0, 1, 0]), gravit
 
 A 2D soft body's path follows the ring and masks the original view layer. This clips layer-backed image and other contents. A 3D deformable uses the initial size and orientation of its `Mesh` and generates its own topology. Fluids are capped 2D droplets with a local density estimate and adjoining circular lobes. Granules repel within one diameter and draw separately. `seed:` makes initial droplet and grain jitter and existing 2D random actions reproducible with the same step and input sequence.
 
+Each 2D soft surface stores its current edge offsets, squared lengths and normals once per simulation update. Particle contacts reuse that geometry over the fixed substeps.
+
 Rigid bodies use `material: .rubber | .ice | .wood | .metal | .jelly`. Explicit `density:`, `friction:`, and `restitution:` override the preset values. `category:` and `mask:` are unsigned 32-bit bitsets and default to 1 and all bits. Both directions must match for collision. Use `.body(.static, oneWay: true)` on a horizontal 2D platform to allow upward passage. `breakImpulse:` removes a rigid body or joint after the solver reaches its threshold. A `.breakable` body defaults to a threshold of 1. Reset restores broken bodies and connections.
 
 ## Joints
