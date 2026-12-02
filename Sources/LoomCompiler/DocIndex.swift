@@ -169,23 +169,21 @@ public enum LoomDocText {
         }
     }
 
-    static func distance(_ a: [UInt8], _ b: [UInt8], limit: Int) -> Int {
-        if abs(a.count - b.count) > limit { return limit + 1 }
-        if a.isEmpty || b.isEmpty { return max(a.count, b.count) }
-        var previous = Array(0...b.count)
-        var current = [Int](repeating: 0, count: b.count + 1)
-        for i in 1...a.count {
-            current[0] = i
-            var rowBest = i
-            for j in 1...b.count {
-                let cost = a[i - 1] == b[j - 1] ? 0 : 1
-                current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost)
-                rowBest = min(rowBest, current[j])
+    static func withinTypoLimit(_ a: [UInt8], _ b: [UInt8], limit: Int) -> Bool {
+        func search(_ fromA: Int, _ fromB: Int, remaining: Int) -> Bool {
+            guard abs((a.count - fromA) - (b.count - fromB)) <= remaining else { return false }
+            var i = fromA, j = fromB
+            while i < a.count, j < b.count, a[i] == b[j] {
+                i += 1
+                j += 1
             }
-            if rowBest > limit { return limit + 1 }
-            swap(&previous, &current)
+            if i == a.count || j == b.count { return true }
+            guard remaining > 0 else { return false }
+            return search(i + 1, j + 1, remaining: remaining - 1)
+                || search(i + 1, j, remaining: remaining - 1)
+                || search(i, j + 1, remaining: remaining - 1)
         }
-        return previous[b.count]
+        return search(0, 0, remaining: limit)
     }
 
     public static func excerpt(_ text: String, matching terms: Set<String>, width: Int = 180) -> String {
@@ -327,14 +325,14 @@ public final class LoomDocIndex {
             } else if candidate.count >= 4, bytes.count > candidate.count, bytes.count - candidate.count <= 3, bytes.starts(with: candidate) {
                 out.append((String(decoding: candidate, as: UTF8.self), 0.7))
             } else if out.isEmpty || out.count < 3, bytes.count >= 5, abs(candidate.count - bytes.count) <= typoLimit,
-                      LoomDocText.distance(bytes, candidate, limit: typoLimit) <= typoLimit {
+                      LoomDocText.withinTypoLimit(bytes, candidate, limit: typoLimit) {
                 out.append((String(decoding: candidate, as: UTF8.self), 0.6))
             }
         }
         if postings[term] == nil, bytes.count >= 5, let forms = surface[String(first)] {
             var seen = Set(out.map(\.0))
             for (raw, stem) in forms where abs(raw.count - bytes.count) <= typoLimit && !seen.contains(stem) {
-                if LoomDocText.distance(bytes, raw, limit: typoLimit) <= typoLimit {
+                if LoomDocText.withinTypoLimit(bytes, raw, limit: typoLimit) {
                     out.append((stem, 0.6))
                     seen.insert(stem)
                 }
