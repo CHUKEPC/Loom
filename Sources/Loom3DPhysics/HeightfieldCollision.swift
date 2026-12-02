@@ -60,9 +60,7 @@ extension P3World {
         guard shapes[id].kind == .heightfield else { visit(shapeProxy(id)); return }
         guard let patch = heightfieldPatch(shapes[id].poly) else { return }
         patch.visit(bounds(), translation: translation) { a, b, c, _ in
-            [a, b, c].withContiguousStorageIfAvailable { vertices in
-                visit(P3Proxy(verts: vertices.baseAddress!, count: vertices.count, radius: 0))
-            }
+            visit(P3Proxy(triangle: a, b, c))
         }
     }
 

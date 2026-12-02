@@ -103,6 +103,16 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
+    func testTriangleProxyKeepsVertexOrderOnSupportTies() {
+        let a = V3(1, 0, 0), b = V3(0, 1, 0), c = V3(0, 0, 1)
+        let proxy = P3Proxy(triangle: a, b, c)
+        XCTAssertEqual((0..<proxy.count).map { proxy.vertex($0) }, [a, b, c])
+        XCTAssertEqual(proxy.support(c), 2)
+        XCTAssertEqual(proxy.support(b + c), 1)
+        XCTAssertEqual(proxy.support(a + c), 0)
+        XCTAssertEqual(proxy.support(.zero), 0)
+    }
+
     func testHeightfieldTriangleMatchesGeneralSAT() {
         let w = world()
         let ground = w.createBody(P3BodyDef(type: .static))
