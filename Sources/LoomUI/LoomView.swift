@@ -2449,7 +2449,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     @inline(__always) func hitChildren(_ e: Element) -> [Element] {
         let children = renderer.pagers && e.isPager ? e.layoutChildren.filter { e.pageAttached($0) } : e.kind == .fits ? e.children.filter { e.hostsChosenAlternative($0) } : e.children
-        guard ordersHitsByDepth(e) else { return children }
+        guard ordersHitsByDepth(e),
+              !zip(children, children.dropFirst()).allSatisfy({ $0.style.zIndex <= $1.style.zIndex }) else { return children }
         return children.enumerated().sorted { lhs, rhs in
             let left = lhs.element.style.zIndex
             let right = rhs.element.style.zIndex
