@@ -72,6 +72,8 @@ final class P3Scratch {
     var terrainPoints = Array(repeating: P3ClipVertex(p: .zero, key: 0), count: 32)
     let triVerts = UnsafeMutablePointer<V3>.allocate(capacity: 3)
     let triPlanes = UnsafeMutablePointer<SIMD4<Float>>.allocate(capacity: 2)
+    var gaussCross = [V3](repeating: .zero, count: 4 * p3MaxPolyVertices)
+    var gaussProjection = [Float](repeating: 0, count: p3MaxPolyFaces)
 
     deinit {
         verts.deallocate(); planes.deallocate(); clipA.deallocate(); clipB.deallocate(); triVerts.deallocate(); triPlanes.deallocate()
@@ -449,6 +451,14 @@ enum P3Collide {
                 }
             }
         } else {
+            if gauss {
+                for j in 0..<B.eCount {
+                    let edge = B.edges[j]
+                    let p1 = bp[Int(edge.f1)], p2 = bp[Int(edge.f2)]
+                    let c = -V3(p1.x, p1.y, p1.z), d = -V3(p2.x, p2.y, p2.z)
+                    scratch.gaussCross[j] = cross3(d, c)
+                }
+            }
             for i in 0..<A.eCount {
                 let ea = A.edges[i]
                 let pa = av[Int(ea.v1)], qa = av[Int(ea.v2)]
@@ -456,17 +466,23 @@ enum P3Collide {
                 let na1 = ap[Int(ea.f1)], na2 = ap[Int(ea.f2)]
                 let a = V3(na1.x, na1.y, na1.z), b = V3(na2.x, na2.y, na2.z)
                 let bxa = cross3(b, a)
+                if gauss {
+                    for f in 0..<B.fCount {
+                        let plane = bp[f]
+                        scratch.gaussProjection[f] = dot3(-V3(plane.x, plane.y, plane.z), bxa)
+                    }
+                }
                 for j in 0..<B.eCount {
                     let eb = B.edges[j]
+                    if gauss {
+                        let cba = scratch.gaussProjection[Int(eb.f1)], dba = scratch.gaussProjection[Int(eb.f2)]
+                        guard cba * dba < 0 else { continue }
+                        let normalCross = scratch.gaussCross[j]
+                        let adc = dot3(a, normalCross), bdc = dot3(b, normalCross)
+                        guard adc * bdc < 0 && cba * bdc > 0 else { continue }
+                    }
                     let pb = bv[Int(eb.v1)], qb = bv[Int(eb.v2)]
                     let db = qb - pb
-                    if gauss {
-                        let nb1 = bp[Int(eb.f1)], nb2 = bp[Int(eb.f2)]
-                        let c = -V3(nb1.x, nb1.y, nb1.z), d = -V3(nb2.x, nb2.y, nb2.z)
-                        let dxc = cross3(d, c)
-                        let cba = dot3(c, bxa), dba = dot3(d, bxa), adc = dot3(a, dxc), bdc = dot3(b, dxc)
-                        if !(cba * dba < 0 && adc * bdc < 0 && cba * bdc > 0) { continue }
-                    }
                     var axis = cross3(da, db)
                     let l = len3(axis)
                     if l < 1e-5 * len3(da) * len3(db) + 1e-9 { continue }
