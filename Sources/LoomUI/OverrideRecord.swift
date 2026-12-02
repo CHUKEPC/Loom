@@ -181,13 +181,22 @@ public struct LoomOverrideRecord: Equatable {
                   attempts: (object["attempts"] as? NSNumber)?.intValue ?? 0)
     }
 
+    private static let reportDateFormatter = ISO8601DateFormatter()
+    private static let reportDateLock = NSLock()
+
+    private static func reportDate(_ date: Date) -> String {
+        reportDateLock.lock()
+        defer { reportDateLock.unlock() }
+        return reportDateFormatter.string(from: date)
+    }
+
     public var report: [String: Any] {
         var out: [String: Any] = [
             "id": id,
             "state": state.rawValue,
             "request": request,
-            "changed": ISO8601DateFormatter().string(from: updated),
-            "made": ISO8601DateFormatter().string(from: created),
+            "changed": Self.reportDate(updated),
+            "made": Self.reportDate(created),
         ]
         out["base"] = base?.json ?? "unknown"
         if !reason.isEmpty { out["reason"] = reason }
