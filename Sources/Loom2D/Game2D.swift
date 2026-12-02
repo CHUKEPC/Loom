@@ -841,20 +841,19 @@ extension LoomPhysicsPlugin {
 
     func setTile(_ p: CGPoint, gid: UInt32, layer: String?) {
         guard let hit = tilemapAt(p, layer: layer) else { return }
-        var t = game.tilemaps[hit.index]
-        guard t.map.layers[hit.layer].gid(hit.x, hit.y) != gid else { return }
-        t.map.setGid(layer: hit.layer, x: hit.x, y: hit.y, gid: gid)
+        let i = hit.index
+        guard game.tilemaps[i].map.layers[hit.layer].gid(hit.x, hit.y) != gid else { return }
         let n = LoomGame2D.chunkTiles
-        let k = (hit.y / n) * t.columns + hit.x / n
-        guard t.dirty.indices.contains(k) else { return }
-        t.dirty[k] = true
-        t.anyDirty = true
-        t.chunks[k]?.drawn = false
-        t.visible = SIMD4(0, 0, -1, -1)
-        t.blocked = nil
-        game.tilemaps[hit.index] = t
-        rebuildTileColliders(hit.index)
-        cullTilemap(hit.index)
+        let k = (hit.y / n) * game.tilemaps[i].columns + hit.x / n
+        guard game.tilemaps[i].dirty.indices.contains(k) else { return }
+        game.tilemaps[i].map.setGid(layer: hit.layer, x: hit.x, y: hit.y, gid: gid)
+        game.tilemaps[i].dirty[k] = true
+        game.tilemaps[i].anyDirty = true
+        game.tilemaps[i].chunks[k]?.drawn = false
+        game.tilemaps[i].visible = SIMD4(0, 0, -1, -1)
+        game.tilemaps[i].blocked = nil
+        rebuildTileColliders(i)
+        cullTilemap(i)
     }
 
     func path(from a: CGPoint, to b: CGPoint, diagonal: Bool) -> Value {
