@@ -1683,10 +1683,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             return
         }
 
-        if replacement.utf16.contains(10) || before.utf16.contains(10) && edit.length > 0 {
+        if !codeView.lineIndex.applyEdit(range: edit, replacement: replacement, newLength: text.length) {
             codeView.rebuildLineIndex()
-        } else {
-            codeView.lineIndex.applyEdit(range: edit, replacement: replacement, newLength: text.length)
         }
         highlightedSource = codeView.string
         applyHighlight(after, range: newLine)

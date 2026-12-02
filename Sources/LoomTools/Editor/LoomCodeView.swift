@@ -56,22 +56,20 @@ struct LineOffsetIndex {
         }
     }
 
-    mutating func applyEdit(range: NSRange, replacement: String, newLength: Int) {
-        if !replacement.utf16.contains(10), totalLength - range.length + replacement.utf16.count == newLength {
-            let lineIndex = line(forOffset: range.location) - 1
-            let nextStart = lineIndex + 1 < starts.count ? starts[lineIndex + 1] : totalLength + 1
-            if NSMaxRange(range) < nextStart {
-                let delta = replacement.utf16.count - range.length
-                totalLength = newLength
-                if delta != 0, lineIndex + 1 < starts.count {
-                    for i in (lineIndex + 1)..<starts.count {
-                        starts[i] += delta
-                    }
-                }
-                return
-            }
-        }
+    mutating func applyEdit(range: NSRange, replacement: String, newLength: Int) -> Bool {
+        let replacementUnits = replacement.utf16
+        guard !replacementUnits.contains(10) else { return false }
+        let replacementLength = replacementUnits.count
+        guard totalLength - range.length + replacementLength == newLength else { return false }
+        let lineIndex = line(forOffset: range.location) - 1
+        let nextStart = lineIndex + 1 < starts.count ? starts[lineIndex + 1] : totalLength + 1
+        guard NSMaxRange(range) < nextStart else { return false }
+        let delta = replacementLength - range.length
         totalLength = newLength
+        if delta != 0 {
+            for i in (lineIndex + 1)..<starts.count { starts[i] += delta }
+        }
+        return true
     }
 
     func line(forOffset offset: Int) -> Int {
