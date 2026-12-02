@@ -58,8 +58,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
             super.init()
             actions = LoomTokenizedView.noActions
             anchorPoint = .zero
-            cornerRadius = 6
-            loomContinuousCorners = true
+            cornerRadius = LoomTokenizedView.tokenHeight / 2
             masksToBounds = true
             edgeAntialiasingMask = []
             for l in [title, clear] {
@@ -98,6 +97,10 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
 
     static let between = NSPoint(x: 5, y: 4)
     static let tokenHeight: CGFloat = 22
+    static let tokenChrome: CGFloat = 34
+    static let titleInset: CGFloat = 9
+    static let clearInset: CGFloat = 8
+    static let poppedScale: CGFloat = 0.6
     static let maxHeight: CGFloat = 108
     static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
 
@@ -276,14 +279,15 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
             titleCache[key] = image
         }
         let h = LoomTokenizedView.tokenHeight
-        let w = image.size.width + 30
+        let w = image.size.width + LoomTokenizedView.tokenChrome
         t.bounds = NSRect(x: 0, y: 0, width: w, height: h)
+        t.cornerRadius = h / 2
         t.title.contents = image.image
         t.title.contentsScale = scale
-        t.title.frame = LoomTokenizedView.padded(NSRect(x: 5, y: ((h - image.size.height) / 2).rounded() - 1, width: image.size.width, height: image.size.height))
+        t.title.frame = LoomTokenizedView.padded(NSRect(x: LoomTokenizedView.titleInset, y: ((h - image.size.height) / 2).rounded() - 1, width: image.size.width, height: image.size.height))
         t.clear.contents = style.clearImage
         t.clear.contentsScale = scale
-        t.clear.frame = NSRect(x: w - 5 - clearSize.width, y: ((h - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
+        t.clear.frame = NSRect(x: w - LoomTokenizedView.clearInset - clearSize.width, y: ((h - clearSize.height) / 2).rounded(), width: clearSize.width, height: clearSize.height)
     }
 
     private func tokenColor(_ t: TokenLayer) -> CGColor {
@@ -371,11 +375,40 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         }
         let from = t.presentation()?.opacity ?? t.opacity
         CATransaction.begin()
+        CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock(finish)
         t.opacity = 0
         let a = LoomTokenizedView.basic("opacity", from: from, to: Float(0))
         t.add(a, forKey: "opacity")
+        if !LoomTokenizedView.reducesMotion {
+            let shrunk = LoomTokenizedView.scaled(LoomTokenizedView.poppedScale, size: t.bounds.size)
+            let current = t.presentation()?.transform ?? t.transform
+            t.transform = shrunk
+            let shrink = LoomTokenizedView.basic("transform", from: NSValue(caTransform3D: current), to: NSValue(caTransform3D: shrunk))
+            shrink.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            t.add(shrink, forKey: "transform")
+        }
         CATransaction.commit()
+    }
+
+    static var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    static func scaled(_ factor: CGFloat, size: NSSize) -> CATransform3D {
+        let toCenter = CATransform3DMakeTranslation(-size.width / 2, -size.height / 2, 0)
+        let back = CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)
+        return CATransform3DConcat(CATransform3DConcat(toCenter, CATransform3DMakeScale(factor, factor, 1)), back)
+    }
+
+    static func spring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
+        let a = CASpringAnimation(keyPath: keyPath)
+        a.fromValue = from
+        a.toValue = to
+        a.mass = 1
+        a.stiffness = 420
+        a.damping = 30
+        a.duration = a.settlingDuration
+        a.isRemovedOnCompletion = true
+        return a
     }
 
     static func basic(_ keyPath: String, from: Any, to: Any) -> CABasicAnimation {
@@ -452,7 +485,7 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
     }
 
     public static func height(titles: [String], width: CGFloat, font: NSFont = .systemFont(ofSize: 14)) -> CGFloat {
-        let widths = titles.map { line($0, font: font, color: nil, maxWidth: width - 40).width + 30 }
+        let widths = titles.map { line($0, font: font, color: nil, maxWidth: width - 40).width + tokenChrome }
         return min(layout(widths: widths, width: width).contentHeight, maxHeight)
     }
 
@@ -464,12 +497,23 @@ public final class LoomTokenizedView: NSView, NSTextViewDelegate, NSViewToolTipO
         let mainw = bounds.width
         let visible = tokenLayers.filter { !$0.removing }
         let laid = LoomTokenizedView.layout(widths: visible.map(\.bounds.width), width: mainw)
+        let springs = !LoomTokenizedView.reducesMotion
         for (t, origin) in zip(visible, laid.origins) {
-            move(t, to: origin, animated: t.fresh ? false : animated)
+            if springs, animated, !t.fresh, t.position != origin {
+                let from = t.presentation()?.position ?? t.position
+                t.position = origin
+                t.add(LoomTokenizedView.spring("position", from: NSValue(point: from), to: NSValue(point: origin)), forKey: "position")
+            } else {
+                move(t, to: origin, animated: t.fresh ? false : animated)
+            }
             if animated, t.fresh {
                 let fadeIn = LoomTokenizedView.basic("opacity", from: Float(0), to: Float(1))
                 t.add(fadeIn, forKey: "opacity")
                 t.clear.add(fadeIn, forKey: "opacity")
+                if springs {
+                    let popped = LoomTokenizedView.scaled(LoomTokenizedView.poppedScale, size: t.bounds.size)
+                    t.add(LoomTokenizedView.spring("transform", from: NSValue(caTransform3D: popped), to: NSValue(caTransform3D: CATransform3DIdentity)), forKey: "transform")
+                }
             }
             t.fresh = false
         }
