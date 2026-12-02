@@ -1578,15 +1578,14 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private func refreshSelectionSignature(at caret: Int) {
         pendingSignature = nil
-        if let help = LoomCompletion.signatureHelp(codeView.string, cursor: caret, data: config.completion) {
-            lastSignatureText = help.signature
-        } else {
-            lastSignatureText = LoomCompletion.signature(codeView.string, cursor: caret, data: config.completion) ?? ""
-        }
+        let source = codeView.string
+        let help = LoomCompletion.signatureHelp(source, cursor: caret, data: config.completion)
+        lastSignatureText = help?.signature ?? LoomCompletion.signature(source, cursor: caret, data: config.completion) ?? ""
         statusBarHost.set("signature", .string(lastSignatureText))
         statusBarHost.flush()
         if !codeView.popup.isVisible {
-            codeView.refreshSignatureHelp(forceShow: false)
+            let popupHelp = config.compilesSource ? help : nil
+            codeView.refreshSignatureHelp { _, _ in popupHelp }
         }
     }
 
