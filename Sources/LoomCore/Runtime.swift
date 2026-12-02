@@ -1074,7 +1074,10 @@ public final class LoomRuntime {
     }
 
     private func resolveHost() {
-        guard !document.functions.isEmpty else { return }
+        guard !document.functions.isEmpty else {
+            if hostEnvironment == nil { hostEnvironment = HostEnvironment(inner: environment, pure: []) }
+            return
+        }
         let hasAsync = document.hasAsyncActions
         let count = document.functions.count
         let emptyPure = [(([Value]) -> Value)?](repeating: nil, count: count)
@@ -6128,6 +6131,7 @@ public final class LoomRuntime {
 final class HostEnvironment: LoomEnvironment {
     var inner: LoomEnvironment?
     let pure: [(([Value]) -> Value)?]
+    let regexPrograms = LoomRegex.ProgramCache()
 
     init(inner: LoomEnvironment?, pure: [(([Value]) -> Value)?]) {
         self.inner = inner

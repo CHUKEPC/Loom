@@ -1,3 +1,5 @@
+import Foundation
+
 package enum LoomRegex {
     static let patternLimit = 128
     static let inputLimit = 4_096
@@ -83,18 +85,28 @@ package enum LoomRegex {
         }
     }
 
-    package static func matches(_ input: String, pattern: String) -> Bool? {
-        guard let (tree, _) = parseWithinLimits(input: input, pattern: pattern) else { return nil }
-        return matches(input, program: Program(tree))
+    package static func matches(_ input: String, pattern: String, cache: ProgramCache? = nil) -> Bool? {
+        guard let program = program(for: pattern, input: input, captures: false, cache: cache) else { return nil }
+        return matches(input, program: program)
     }
 
     struct Program {
         let instructions: [Instruction]
         let start: Int
+        let slotCount: Int
 
-        init(_ tree: PatternNode) {
+        init(_ tree: PatternNode, capturedGroups: Int? = nil) {
             var program: [Instruction] = [.accept]
-            start = LoomRegex.compile(tree, next: 0, program: &program, captures: false)
+            if let capturedGroups {
+                program.append(.save(1, 0))
+                let body = LoomRegex.compile(tree, next: 1, program: &program, captures: true)
+                start = program.count
+                program.append(.save(0, body))
+                slotCount = (min(capturedGroups, maxGroups) + 1) * 2
+            } else {
+                start = LoomRegex.compile(tree, next: 0, program: &program, captures: false)
+                slotCount = 0
+            }
             instructions = program
         }
     }
@@ -149,28 +161,24 @@ package enum LoomRegex {
         return false
     }
 
-    package static func extract(_ input: String, pattern: String, group: Int = 0) -> String? {
-        guard let list = findAll(input, pattern: pattern, limit: 1, group: group) else { return nil }
+    package static func extract(_ input: String, pattern: String, group: Int = 0, cache: ProgramCache? = nil) -> String? {
+        guard let list = findAll(input, pattern: pattern, limit: 1, group: group, cache: cache) else { return nil }
         return list.first
     }
 
-    package static func findAll(_ input: String, pattern: String, limit: Int = 32, group: Int = 0) -> [String]? {
+    package static func findAll(_ input: String, pattern: String, limit: Int = 32, group: Int = 0, cache: ProgramCache? = nil) -> [String]? {
         guard group >= 0, group <= maxGroups,
-              let (tree, groupCount) = parseWithinLimits(input: input, pattern: pattern) else { return nil }
-        let slotCount = (min(groupCount, maxGroups) + 1) * 2
-        guard group * 2 + 1 < slotCount else { return [] }
-        var program: [Instruction] = [.accept, .save(1, 0)]
-        let startBody = compile(tree, next: 1, program: &program, captures: true)
-        program.append(.save(0, startBody))
-        let start = program.count - 1
+              let compiled = program(for: pattern, input: input, captures: true, cache: cache) else { return nil }
+        guard group * 2 + 1 < compiled.slotCount else { return [] }
+        let program = compiled.instructions
         let scalars = Array(input.unicodeScalars)
         let cap = max(1, min(limit, maxMatches))
         var results: [String] = []
         var workRemaining = workLimit
         var searchFrom = 0
-        var scratch = SearchScratch(programCount: program.count, slotCount: slotCount)
+        var scratch = SearchScratch(programCount: program.count, slotCount: compiled.slotCount)
         while searchFrom <= scalars.count && results.count < cap && workRemaining > 0 {
-            guard let matched = searchNext(scalars: scalars, from: searchFrom, program: program, start: start, scratch: &scratch, workRemaining: &workRemaining) else {
+            guard let matched = searchNext(scalars: scalars, from: searchFrom, program: program, start: compiled.start, scratch: &scratch, workRemaining: &workRemaining) else {
                 break
             }
             let fullStart = matched[0]
@@ -191,14 +199,46 @@ package enum LoomRegex {
         return results
     }
 
-    private static func parseWithinLimits(input: String, pattern: String) -> (PatternNode, Int)? {
+    private struct ProgramEntry {
+        let pattern: [UInt8]
+        let captures: Bool
+        let value: Program
+    }
+
+    package final class ProgramCache {
+        static let capacity = 64
+        private let lock = NSLock()
+        private var entries: [ProgramEntry?] = []
+
+        fileprivate func lookup(_ pattern: String, captures: Bool, index: Int) -> Program? {
+            lock.lock()
+            let entry = entries.isEmpty ? nil : entries[index]
+            lock.unlock()
+            guard let entry, entry.captures == captures, entry.pattern.elementsEqual(pattern.utf8) else { return nil }
+            return entry.value
+        }
+
+        fileprivate func store(_ program: Program, for pattern: String, captures: Bool, index: Int) {
+            let entry = ProgramEntry(pattern: Array(pattern.utf8), captures: captures, value: program)
+            lock.lock()
+            if entries.isEmpty { entries = [ProgramEntry?](repeating: nil, count: Self.capacity) }
+            entries[index] = entry
+            lock.unlock()
+        }
+    }
+
+    private static func program(for pattern: String, input: String, captures: Bool, cache: ProgramCache?) -> Program? {
         let inputBytes = input.utf8.count
         let patternBytes = pattern.utf8.count
         guard patternBytes <= patternLimit, inputBytes <= inputLimit,
               (inputBytes + 1) * (patternBytes + 1) <= workLimit else { return nil }
+        let index = cache.map { _ in (pattern.hashValue ^ (captures ? 1 : 0)) & (ProgramCache.capacity - 1) }
+        if let cache, let index, let cached = cache.lookup(pattern, captures: captures, index: index) { return cached }
         var parser = Pattern(pattern)
         guard let tree = parser.expression(), parser.current == nil else { return nil }
-        return (tree, parser.groupCount)
+        let compiled = Program(tree, capturedGroups: captures ? parser.groupCount : nil)
+        if let cache, let index { cache.store(compiled, for: pattern, captures: captures, index: index) }
+        return compiled
     }
 
     private static func addThread(

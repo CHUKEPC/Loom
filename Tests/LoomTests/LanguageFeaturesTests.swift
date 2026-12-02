@@ -403,6 +403,26 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testRegexProgramsKeepScalarPatternIdentityAndCaptureMode() throws {
+        let document = try compile("""
+        state result = nil
+        on matches(text, pattern) { result = regexMatches(text, pattern) }
+        on capture(text, pattern) { result = regexFindAll(text, pattern, 4, 1) }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        XCTAssertTrue(runtime.handle("matches", ["K", "^(K)$"]))
+        XCTAssertEqual(runtime.value(of: "result"), .bool(true))
+        XCTAssertTrue(runtime.handle("matches", ["K", "^(K)$"]))
+        XCTAssertEqual(runtime.value(of: "result"), .bool(false))
+        XCTAssertTrue(runtime.handle("capture", ["K", "^(K)$"]))
+        XCTAssertEqual(runtime.value(of: "result"), ["K"])
+        XCTAssertTrue(runtime.handle("capture", ["K", "^(K)$"]))
+        XCTAssertEqual(runtime.value(of: "result"), [])
+        XCTAssertTrue(runtime.handle("matches", [.string(String(repeating: "K", count: 4_097)), "^(K)$"]))
+        XCTAssertEqual(runtime.value(of: "result"), .null)
+    }
+
     func testLocalizedFormattingUsesTheRuntimeEnvironment() throws {
         final class Environment: LoomEnvironment {
             let loomLocale = Locale(identifier: "de_DE")
