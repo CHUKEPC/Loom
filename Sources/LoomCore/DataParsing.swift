@@ -102,6 +102,11 @@ package enum LoomDate {
     static let firstSecond: Double = -62_135_596_800
     static let lastSecond: Double = 253_402_300_799.999
     static let utc = TimeZone(secondsFromGMT: 0) ?? .current
+    private static let parsingCalendar: Calendar = {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = utc
+        return calendar
+    }()
 
     static func instant(_ value: Value) -> Date? {
         guard let record = value.jsonRecord, record.count == 1, let timestamp = record["seconds"] else { return nil }
@@ -162,8 +167,7 @@ package enum LoomDate {
                   let hours = number(zoneStart + 1, 2), hours < 24, let minutes = number(zoneStart + 4, 2), minutes < 60 else { return .null }
             offset = (hours * 3600 + minutes * 60) * (bytes[zoneStart] == 45 ? -1 : 1)
         }
-        var calendar = Calendar(identifier: .iso8601)
-        calendar.timeZone = utc
+        let calendar = parsingCalendar
         let parts = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
         guard let date = calendar.date(from: parts), calendar.component(.day, from: date) == day else { return .null }
         return value(date.addingTimeInterval(fraction - Double(offset)))
