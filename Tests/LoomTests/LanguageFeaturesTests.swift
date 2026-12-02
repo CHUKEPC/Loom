@@ -311,6 +311,31 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testRecordSpreadReplacesExistingFieldsAndPreservesShapeRules() throws {
+        let document = try compile("""
+        state output = ["done": false]
+        on update(base, patch) { output = { ...base, ...patch } }
+        Text(output)
+        """)
+        let runtime = LoomRuntime(document: document)
+        let base: Value = ["done": false, "label": "sample"]
+        let replacement: Value = ["done": true, "label": "replacement"]
+        let cases: [(Value, Value)] = [
+            (["done": true], ["done": true, "label": "sample"]),
+            (["done": .null], ["done": .null, "label": "sample"]),
+            (replacement, replacement),
+            (["rank": 1], ["done": false, "label": "sample", "rank": 1]),
+            (.null, base),
+        ]
+        for (patch, expected) in cases {
+            XCTAssertTrue(runtime.handle("update", [base, patch]))
+            XCTAssertEqual(runtime.value(of: "output"), expected)
+        }
+        let full = Value.record(Dictionary(uniqueKeysWithValues: (0..<256).map { ("item\($0)", .int($0)) }))
+        XCTAssertTrue(runtime.handle("update", [full, ["extra": 1]]))
+        XCTAssertEqual(runtime.value(of: "output"), .null)
+    }
+
     func testTypedAssignmentsAndLambdaFields() throws {
         let header = """
         type Message { text: string, date: int? }

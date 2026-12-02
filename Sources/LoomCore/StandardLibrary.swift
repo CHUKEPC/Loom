@@ -155,13 +155,23 @@ extension VM {
             items.remove(at: i)
             return .list(items)
         case .mergeRecord:
+            let fieldLimit = 256
+            if args.count == 2, case let .record(base) = first, case let .record(patch) = second,
+               base.count <= fieldLimit {
+                if base.shape === patch.shape { return admitted(second) }
+                if patch.count == 1, let index = base.shape.index(of: patch.shape.keys[0]) {
+                    var values = base.values
+                    values[index] = patch.values[0]
+                    return admitted(.record(LoomRecord(shape: base.shape, values: values)))
+                }
+            }
             var merged: [String: Value] = [:]
             for arg in args {
                 switch arg {
                 case .null: continue
                 case let .record(r):
                     for (k, v) in r {
-                        guard merged[k] != nil || merged.count < 256 else { return .null }
+                        guard merged[k] != nil || merged.count < fieldLimit else { return .null }
                         merged[k] = v
                     }
                 default: return .null
