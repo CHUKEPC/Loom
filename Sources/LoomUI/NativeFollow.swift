@@ -383,6 +383,7 @@ extension LoomView {
             hub.deactivate()
             return
         }
+        if !renderer.raised.isEmpty { hub.active = true }
         guard hub.hasWork else { return }
         hub.walks += 1
         var dirty = Set<ObjectIdentifier>()
@@ -467,6 +468,34 @@ extension LoomView {
                 applyFollowedOpacity(followed.opacity, to: layer, previous: &previous)
                 storeFollowedOpacity(previous, on: control.view)
             }
+        }
+        if !renderer.raised.isEmpty { syncRaisedMotion(dirty: dirty) }
+    }
+
+    private func syncRaisedMotion(dirty: Set<ObjectIdentifier>) {
+        for anchor in renderer.raised.values {
+            guard let e = anchor.element, e.rendered, let parent = e.parent else { continue }
+            let space: CALayer
+            var stop: ObjectIdentifier?
+            if anchor.inScroll {
+                guard let scrollSpace = anchor.space else { continue }
+                space = scrollSpace
+                var x: Element? = parent
+                while let y = x {
+                    if let scroll = y.renderObject as? ScrollLayer, scroll.content === scrollSpace {
+                        stop = ObjectIdentifier(y)
+                        break
+                    }
+                    x = y.parent
+                }
+                guard stop != nil else { continue }
+            } else {
+                space = renderer.root
+            }
+            guard followedTargets.contains(anchor.layer) || touches(parent, dirty) else { continue }
+            let followed = followedMotion(from: parent, until: stop, target: anchor.layer, space: space, own: nil, appearing: nil, ownContent: nil,
+                                          paths: LoomNativeFollow.transformPaths, transforms: true, opacity: false)
+            LoomNativeFollow.apply(followed.animations, to: anchor.layer, tracked: followedTargets)
         }
     }
 
