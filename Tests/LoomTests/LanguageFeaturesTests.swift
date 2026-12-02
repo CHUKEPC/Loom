@@ -21,6 +21,29 @@ final class LanguageFeaturesTests: XCTestCase {
         return result
     }
 
+    func testSubstringUsesGraphemeOffsetsAndClampsBounds() throws {
+        let document = try compile("""
+        state result = []
+        on slice(input, from, to) {
+            result = [substring(input, from, to), substring(input, from)]
+        }
+        Text("")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let input: Value = .string("Ae\u{301}👩🏽‍💻🇺🇸Z")
+        let cases: [(Int, Int, String, String)] = [
+            (1, 4, "e\u{301}👩🏽‍💻🇺🇸", "e\u{301}👩🏽‍💻🇺🇸Z"),
+            (-2, 1, "A", "Ae\u{301}👩🏽‍💻🇺🇸Z"),
+            (2, 1, "", "👩🏽‍💻🇺🇸Z"),
+            (4, 99, "Z", "Z"),
+            (7, 99, "", "")
+        ]
+        for (from, to, slice, suffix) in cases {
+            XCTAssertTrue(runtime.handle("slice", [input, .int(from), .int(to)]))
+            XCTAssertEqual(runtime.value(of: "result"), .list([.string(slice), .string(suffix)]))
+        }
+    }
+
     func testNamedSlotsUseTheirLexicalScopeAndDefaults() throws {
         let document = try compile("""
         state number = 4
