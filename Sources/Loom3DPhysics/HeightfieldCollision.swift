@@ -58,9 +58,14 @@ extension P3World {
     func visitProxies(_ id: Int32, bounds: @autoclosure () -> P3AABB, translation: V3 = .zero, _ visit: (P3Proxy) -> Void) {
         guard shapes[id].kind == .heightfield else { visit(shapeProxy(id)); return }
         guard let patch = heightfieldPatch(shapes[id].poly) else { return }
-        patch.visit(bounds(), translation: translation) { a, b, c, _ in
-            [a, b, c].withContiguousStorageIfAvailable { vertices in
-                visit(P3Proxy(verts: vertices.baseAddress!, count: vertices.count, radius: 0))
+        withUnsafeTemporaryAllocation(of: V3.self, capacity: 3) { vertices in
+            let base = vertices.baseAddress!
+            patch.visit(bounds(), translation: translation) { a, b, c, _ in
+                base.initialize(to: a)
+                (base + 1).initialize(to: b)
+                (base + 2).initialize(to: c)
+                visit(P3Proxy(verts: UnsafePointer(base), count: vertices.count, radius: 0))
+                base.deinitialize(count: vertices.count)
             }
         }
     }
