@@ -128,6 +128,77 @@ final class ChartRendererTests: XCTestCase {
         }
     }
 
+    func testBarHoverHighlightsMatchTheRectsDrawnForTheHoveredBucket() {
+        let sample = sampleData(count: 48)
+        let data = ChartData.parse(x: sample.x, series: sample.series)
+        func expectedHighlights(_ input: ChartPlotInput) -> [Int: CGRect] {
+            let size = input.size
+            let leading = input.type.usesTrailingBuckets ? data.stepInterval : 0
+            let xStart = data.xMin - leading
+            let span = max(1e-9, data.xMax - xStart)
+            let lo = xStart + input.range.lowerBound * span
+            let hi = xStart + input.range.upperBound * span
+            let xScale = size.width / max(1e-9, hi - lo)
+            func mapX(_ x: Double) -> CGFloat { (x - lo) * xScale }
+            func mapY(_ y: Double) -> CGFloat {
+                size.height - (y - input.left.lowerBound) * (size.height / max(1e-9, input.left.upperBound - input.left.lowerBound))
+            }
+            let window = ChartMath.visibleIndexWindow(x: data.x, range: input.range, leadingInterval: leading)
+            let columns = max(1, Int(ceil(size.width * input.scale)))
+            let buckets = ChartMath.decimateBars(x: data.x, series: data.series, weights: input.weights, window: window,
+                                                 maxBuckets: columns, stepInterval: data.stepInterval)
+            let active = data.series.indices.filter { input.weights[$0] > 0.005 }
+            var rects: [Int: CGRect] = [:]
+            for bucket in buckets where bucket.index == input.hoveredIndex {
+                let left = mapX(bucket.x - bucket.width)
+                let width = max(1, mapX(bucket.x) - left)
+                let gap: CGFloat = width > 4 ? 1 : 0
+                let barWidth = max(1, (width - gap * CGFloat(active.count + 1)) / CGFloat(max(1, active.count)))
+                var sum = 0.0
+                for (slot, index) in active.enumerated() {
+                    let value = bucket.values[index]
+                    guard value > 0 else { continue }
+                    if input.type == .stackedBars {
+                        let bottom = mapY(sum)
+                        sum += value
+                        let top = mapY(sum)
+                        rects[index] = CGRect(x: left, y: top, width: width + 0.35, height: max(0.5, bottom - top))
+                    } else {
+                        let top = mapY(value)
+                        rects[index] = CGRect(x: left + gap + CGFloat(slot) * (barWidth + gap), y: top, width: barWidth, height: max(0.5, size.height - top))
+                    }
+                }
+            }
+            return rects
+        }
+
+        for type in [ChartType.bars, .stackedBars] {
+            for (width, scale) in [(CGFloat(23), CGFloat(1)), (23, 2), (240, 1)] {
+                for (range, weights) in [(0.0...1.0, [1.0, 0, 0.5]), (0.2...0.8, [0.3, 1, 1])] {
+                    let geometry = ChartPlotGeometry()
+                    func input(_ index: Int?) -> ChartPlotInput {
+                        ChartPlotInput(data: data, type: type, size: CGSize(width: width, height: 100), scale: scale, range: range,
+                                       left: 0...350, right: nil, weights: weights, hoveredIndex: index)
+                    }
+                    let plain = geometry.makePaths(input(nil))
+                    var highlighted = 0
+                    for index in data.x.indices.reversed() + data.x.indices {
+                        let paths = geometry.makePaths(input(index))
+                        XCTAssertTrue(zip(plain, paths).allSatisfy { $0.path === $1.path })
+                        let expected = expectedHighlights(input(index))
+                        XCTAssertEqual(Set(paths.filter { $0.highlight != nil }.map(\.seriesIndex)), Set(expected.keys), "\(type) \(width)x\(scale) \(range) \(index)")
+                        for path in paths {
+                            guard let highlight = path.highlight, let rect = expected[path.seriesIndex] else { continue }
+                            XCTAssertEqual(highlight.boundingBox, rect, "\(type) \(width)x\(scale) \(range) \(index) series \(path.seriesIndex)")
+                            highlighted += 1
+                        }
+                    }
+                    XCTAssertGreaterThan(highlighted, 0)
+                }
+            }
+        }
+    }
+
     func testPreviewDragUpdatesRangeWithZeroMiniPlotRedrawsAndZeroLayout() throws {
         let sample = sampleData()
         let source = """
