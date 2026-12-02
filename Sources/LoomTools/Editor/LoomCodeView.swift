@@ -928,8 +928,8 @@ final class LoomCodeTextView: NSTextView {
         popup.show(items: Array(items.prefix(300)), range: range, partial: partial, anchor: anchor, parent: window)
     }
 
-    func refreshSignatureHelp(forceShow: Bool = false) {
-        guard let provider = signatureProvider, let window = window else {
+    func refreshSignatureHelp(forceShow: Bool = false, resolving resolve: ((String, Int) -> LoomSignatureHelp?)? = nil) {
+        guard let provider = resolve ?? signatureProvider, let window = window else {
             signaturePopover.hide()
             return
         }
