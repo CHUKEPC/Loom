@@ -95,18 +95,17 @@ public enum LoomSyntax {
 
     public static func range(_ source: String, line: Int, column: Int) -> NSRange {
         guard line > 0 else { return NSRange(location: 0, length: 0) }
-        var offset = 0
-        var currentLine = 1
-        var col = 1
-        for ch in source {
-            if currentLine == line && col == column { break }
-            if ch == "\n" {
-                if currentLine == line { break }
-                currentLine += 1
-                col = 1
-            } else if currentLine == line {
-                col += 1
+        let utf8 = source.utf8
+        var lineStart = utf8.startIndex
+        for _ in 1..<line {
+            guard let newline = utf8[lineStart...].firstIndex(of: 10) else {
+                return NSRange(location: source.utf16.count, length: 1)
             }
+            lineStart = utf8.index(after: newline)
+        }
+        var offset = lineStart.utf16Offset(in: source)
+        for (index, ch) in source[lineStart...].enumerated() {
+            if index + 1 == column || ch == "\n" || ch == "\r\n" { break }
             offset += ch.utf16.count
         }
         let ns = source as NSString
