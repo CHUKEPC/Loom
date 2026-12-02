@@ -198,13 +198,23 @@ public struct LoomTilemap: Equatable {
         return count <= maxCells ? count : nil
     }
 
+    private static let pathBlockingStrength = LoomTileCollision.custom.strength
+
+    package func cellBlocksPath(_ x: Int, _ y: Int) -> Bool {
+        guard x >= 0, y >= 0, x < width, y < height else { return false }
+        return layers.contains { layer in
+            layer.collides && layer.hasValidExtent &&
+            (info(for: layer.gid(x, y))?.collision.strength ?? 0) >= Self.pathBlockingStrength
+        }
+    }
+
     public func blockedGrid() -> [UInt8] {
         guard let count = Self.cellCount(width: width, height: height), layers.count <= Self.maxLayers,
               tilesets.count <= Self.maxTilesets else { return [] }
         let table = LoomTileCodeTable(self, cells: count)
         var grid = [UInt8](repeating: 0, count: count)
         guard !table.isEmpty else { return grid }
-        let threshold = UInt32(LoomTileCollision.custom.strength) << 4
+        let threshold = UInt32(Self.pathBlockingStrength) << 4
         for layer in layers where layer.collides && layer.hasValidExtent {
             let columns = min(layer.width, width)
             let rows = min(layer.height, height)

@@ -851,7 +851,13 @@ extension LoomPhysicsPlugin {
         game.tilemaps[i].anyDirty = true
         game.tilemaps[i].chunks[k]?.drawn = false
         game.tilemaps[i].visible = SIMD4(0, 0, -1, -1)
-        game.tilemaps[i].blocked = nil
+        if game.tilemaps[i].blocked != nil, game.tilemaps[i].map.layers[hit.layer].collides {
+            let cell = hit.y * game.tilemaps[i].map.width + hit.x
+            if game.tilemaps[i].blocked?.indices.contains(cell) == true {
+                let blocked = game.tilemaps[i].map.cellBlocksPath(hit.x, hit.y)
+                game.tilemaps[i].blocked?[cell] = blocked ? LoomGridPathfinder.blockedValue : 0
+            }
+        }
         rebuildTileColliders(i)
         cullTilemap(i)
     }

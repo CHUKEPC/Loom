@@ -348,6 +348,49 @@ final class GameCoreTests: XCTestCase {
         withExtendedLifetime(v) {}
     }
 
+    func testTileEditsRefreshPathsAcrossCollidingLayers() throws {
+        let source = GameCoreTests.art + #"""
+        import p2d
+        tilemap corridor(tiled: """
+        {"width":4,"height":1,"tilewidth":8,"tileheight":8,"orientation":"orthogonal",
+         "tilesets":[{"firstgid":1,"image":"tiles","imagewidth":32,"imageheight":8,"tilewidth":8,"tileheight":8,"columns":4,"tilecount":4,
+           "tiles":[{"id":0,"type":"solid"},{"id":1,"type":"oneWay"},{"id":2,"type":"slopeRight"}]}],
+         "layers":[
+           {"type":"tilelayer","name":"floor","width":4,"height":1,"data":[0,1,2147483651,0],
+            "properties":[{"name":"collides","type":"bool","value":true}]},
+           {"type":"tilelayer","name":"walls","width":2,"height":1,"data":[0,1],
+            "properties":[{"name":"collides","type":"bool","value":true}]},
+           {"type":"tilelayer","name":"paint","width":4,"height":1,"data":[0,0,0,0],
+            "properties":[{"name":"collides","type":"bool","value":false}]}]}
+        """)
+        Physics(bounds: false) {
+            Tilemap("corridor")
+        }.frame(width: 32, height: 8)
+        """#
+        let (v, p) = try view(source)
+        let args: [Value] = [.int(4), .int(4), .int(28), .int(4)]
+        func path() -> Value { p.query("p2d.path", args) }
+        func paint(_ gid: Int, on layer: String, x: Int = 12) {
+            p.perform("p2d.setTile", [.int(x), .int(4), .int(gid), .string(layer)])
+        }
+
+        XCTAssertEqual(path(), .null)
+        paint(2, on: "floor")
+        XCTAssertEqual(path(), .null)
+        paint(0, on: "walls")
+        XCTAssertEqual(path(), .null)
+        paint(0, on: "floor", x: 20)
+        let open = path()
+        XCTAssertNotNil(open.asList)
+        paint(1, on: "paint")
+        XCTAssertEqual(path(), open)
+        paint(3, on: "floor")
+        XCTAssertEqual(path(), .null)
+        paint(0, on: "floor")
+        XCTAssertEqual(path(), open)
+        withExtendedLifetime(v) {}
+    }
+
     func testPathOnTilemapAvoidsSolidTiles() throws {
         let (_, p) = try view(platformerSource())
         let path = p.query("p2d.path", [.double(4), .double(4), .double(316), .double(52)]).asList ?? []
