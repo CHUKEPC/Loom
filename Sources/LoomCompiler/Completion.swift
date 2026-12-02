@@ -55,7 +55,24 @@ public struct LoomCompletionItem: Equatable {
     }
 }
 
+private final class LoomDocumentSymbolCache {
+    private let lock = NSLock()
+    private var entry: DocumentSymbols?
+
+    func symbols(for source: String) -> DocumentSymbols {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if let entry, entry.source.utf8.elementsEqual(source.utf8) { return entry }
+        let symbols = DocumentSymbols.scan(source)
+        entry = symbols
+        return symbols
+    }
+}
+
 public struct LoomCompletionData {
+    private var documentSymbolCache: LoomDocumentSymbolCache?
+
     public var prelude: String?
     public var colorTokens: [String]
     public var fontStyles: [String]
@@ -78,6 +95,14 @@ public struct LoomCompletionData {
         if let libraries { self.libraries = libraries }
         self.trust = trust
         self.grantedPermissions = grantedPermissions
+    }
+
+    package mutating func enableDocumentSymbolCaching() {
+        documentSymbolCache = LoomDocumentSymbolCache()
+    }
+
+    fileprivate func documentSymbols(for source: String) -> DocumentSymbols {
+        documentSymbolCache?.symbols(for: source) ?? DocumentSymbols.scan(source)
     }
 
     func allows(_ function: LoomFunction, permission: String?) -> Bool {
@@ -139,7 +164,7 @@ public enum LoomCompletion {
             return (range, items)
         }
 
-        let symbols = DocumentSymbols.scan(source)
+        let symbols = data.documentSymbols(for: source)
 
         if before == "$" {
             let pool = symbols.states.map { s -> LoomCompletionIndex.IndexedItem in
@@ -875,7 +900,7 @@ extension LoomCompletion {
         guard let ctx = enclosingCallInfo(ns, probe) else { return nil }
 
         let index = LoomCompletionIndex.shared(for: data)
-        let symbols = DocumentSymbols.scan(source)
+        let symbols = data.documentSymbols(for: source)
 
         var entry: LoomDocEntry?
         if let docComp = symbols.components.first(where: { $0.name == ctx.callee }) {
@@ -965,7 +990,7 @@ extension LoomCompletion {
         let word = ns.substring(with: wordRange)
 
         let index = LoomCompletionIndex.shared(for: data)
-        let symbols = DocumentSymbols.scan(source)
+        let symbols = data.documentSymbols(for: source)
         let precedingDot = wordStart > 0 && ns.character(at: wordStart - 1) == 46
         if !precedingDot, ns.substring(from: wordEnd).trimmingCharacters(in: .whitespaces).hasPrefix(":"), let context = enclosingCallInfo(ns, wordStart),
            let doc = LoomDocCatalog.physicsLabel(context.callee, word) { return (wordRange, doc) }
@@ -1063,7 +1088,7 @@ extension LoomCompletion {
 
     public static func browserSections(source: String, data: LoomCompletionData, query: String = "", filter: LoomBrowserFilter = .all) -> [LoomBrowserSection] {
         let index = LoomCompletionIndex.shared(for: data)
-        let symbols = DocumentSymbols.scan(source)
+        let symbols = data.documentSymbols(for: source)
         let moduleEntries = (unaliasedModuleItems(source, data: data) + symbols.moduleAliases.keys.sorted().flatMap {
             moduleMembers(source, alias: $0, data: data) ?? []
         }).compactMap(\.doc)
