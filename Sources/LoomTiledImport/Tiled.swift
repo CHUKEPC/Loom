@@ -301,7 +301,7 @@ struct LoomTiledParser {
         guard let data = layer["data"] else { throw LoomTilemapError("tile layer has no data") }
         let encoding = try string(layer, "encoding") ?? "csv"
         if encoding == "csv" {
-            guard let values = data as? [Any] else { throw LoomTilemapError("tile layer data must be an array") }
+            guard let values = data as? NSArray else { throw LoomTilemapError("tile layer data must be an array") }
             guard values.count == count else { throw LoomTilemapError("tile layer data has \(values.count) cells, expected \(count)") }
             var gids = [UInt32](repeating: 0, count: count)
             for (index, value) in values.enumerated() {

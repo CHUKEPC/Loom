@@ -9,6 +9,21 @@ final class TiledWireTests: XCTestCase {
         """
     }
 
+    func testNumericLayerPreservesGidBitsAndRejectsInvalidCells() throws {
+        func parse(_ cells: String) throws -> [UInt32]? {
+            let map = """
+            {"width":4,"height":1,"tilewidth":16,"tileheight":16,"layers":[{"type":"tilelayer","data":\(cells)}]}
+            """
+            return try LoomTiled.parse(map).layers.first?.gids
+        }
+        XCTAssertEqual(try parse("[0,1.0,2147483648,4294967295]"), [0, 1, 0x8000_0000, UInt32.max])
+        for invalid in ["-1", "1.5", "4294967296", "null", "\"1\""] {
+            XCTAssertThrowsError(try parse("[0,1,2,\(invalid)]"))
+        }
+        XCTAssertThrowsError(try parse("[0,1,2]"))
+        XCTAssertThrowsError(try parse("\"0123\""))
+    }
+
     func testCompressedLayerRequiresExactStreamAndChecksum() throws {
         let bytes = Data([120, 156, 99, 100, 96, 96, 0, 0, 0, 8, 0, 2])
         XCTAssertEqual(try LoomTiled.parse(map(bytes)).layers.first?.gids, [1])
