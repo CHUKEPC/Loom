@@ -15,6 +15,42 @@ final class Loom3DPhysicsTests: XCTestCase {
         for _ in 0..<steps { w.step(1 / hz) }
     }
 
+    func testRepeatedBoxesShareGeometryWithIndependentShapes() throws {
+        let w = world()
+        let box = P3Geometry.box(halfExtents: V3(0.5, 0.25, 0.75))
+        let first = w.createBody(.init(position: V3(0, 5, 0)))
+        let firstShape = w.addShape(first, box)
+        XCTAssertGreaterThanOrEqual(firstShape, 0)
+        let geometryBytes = try XCTUnwrap(w.memoryReport.first { $0.0 == "polys" }?.1)
+        w.destroyBody(first)
+
+        var bodies: [Int32] = []
+        for i in 0..<32 {
+            let x = Float(i) * 4
+            let body = w.createBody(.init(position: V3(x, 5, 0)))
+            var shape = P3ShapeDef(density: i == 0 ? 2 : 1)
+            shape.position = V3(0.5, 0, 0)
+            shape.userData = Int32(i)
+            let id = w.addShape(body, box, shape)
+            XCTAssertGreaterThanOrEqual(id, 0)
+            XCTAssertEqual(w.shapeUserData(id), Int32(i))
+            XCTAssertEqual(w.rayCastClosest(from: V3(x + 0.5, 6, 0), to: V3(x + 0.5, 4, 0))?.body, body)
+            bodies.append(body)
+        }
+        XCTAssertEqual(w.memoryReport.first { $0.0 == "polys" }?.1, geometryBytes)
+        XCTAssertEqual(w.mass(bodies[0]), 1.5, accuracy: 1e-6)
+        XCTAssertEqual(w.mass(bodies[1]), 0.75, accuracy: 1e-6)
+        XCTAssertEqual(w.center(bodies[0]), V3(0.5, 5, 0))
+
+        let support = w.createBody(.init(type: .static, position: V3(0, -0.5, 0)))
+        w.addShape(support, .box(halfExtents: V3(3, 0.5, 3)))
+        run(w, 120)
+        XCTAssertEqual(w.position(bodies[0]).y, 0.25, accuracy: 0.02)
+        let hit = try XCTUnwrap(w.rayCastClosest(from: V3(2, 1, 0), to: V3(2, -1, 0)))
+        XCTAssertEqual(hit.body, support)
+        XCTAssertEqual(hit.point.y, 0, accuracy: 1e-6)
+    }
+
     func testFallingSphereRestsOnGround() {
         let w = world()
         P3Scenes.ground(w)

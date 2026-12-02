@@ -58,6 +58,8 @@ let xf = world.interpolatedTransform(box, alpha: 0.5)
 - **Bodies**: velocities, impulses, forces, torques, `setTransform`, `wake`, `sleep`, `destroyBody`. Static, kinematic and dynamic bodies; `bullet` bodies are also swept against other dynamic bodies.
 - **Diagnostics**: `memoryReport` gives a per-buffer memory breakdown.
 
+Each world tracks the most recently prepared box hull and reuses it for matching local half-extents. The shared hull describes geometry. Each shape owns its transform, material and body reference.
+
 ## Step
 
 `step(dt, substeps:)` (substeps default 4, clamped to 1…16; a `dt` outside 10⁻⁷…1 s only clears the event lists) runs these stages, in this order:

@@ -233,6 +233,7 @@ public final class P3World {
     var polyFaces = P3Buffer<P3Face>(capacity: 64)
     var polyFaceVerts = P3Buffer<Int32>(capacity: 256)
     var polyEdges = P3Buffer<P3Edge>(capacity: 64)
+    private var recentBox: (halfExtents: V3, poly: Int32) = (.zero, -1)
     var heightfields: [P3HeightfieldPatch?] = []
     var freeHeightfields: [Int32] = []
     var freeTrianglePolys: [Int32] = []
@@ -558,9 +559,16 @@ public final class P3World {
             return insertShape(body, kind: .capsule, poly: -1, radius: min(r, lim.maxExtent), halfHeight: min(hh, lim.maxExtent), local: local, d)
         case let .box(h):
             guard finite(h), h.x > 0, h.y > 0, h.z > 0 else { return rejectAdmission("Invalid shape geometry, reference or capacity") }
-            let p = addPoly(P3HullBuilder.box(simd_min(h, V3(repeating: lim.maxExtent))), isBox: true)
-            guard p >= 0 else { return rejectAdmission("Invalid shape geometry, reference or capacity") }
-            return insertShape(body, kind: .poly, poly: p, radius: 0, halfHeight: 0, local: local, d)
+            let half = simd_min(h, V3(repeating: lim.maxExtent))
+            let poly: Int32
+            if recentBox.poly >= 0 && recentBox.halfExtents == half {
+                poly = recentBox.poly
+            } else {
+                poly = addPoly(P3HullBuilder.box(half), isBox: true)
+                guard poly >= 0 else { return rejectAdmission("Invalid shape geometry, reference or capacity") }
+                recentBox = (half, poly)
+            }
+            return insertShape(body, kind: .poly, poly: poly, radius: 0, halfHeight: 0, local: local, d)
         case let .hull(points):
             guard points.count <= lim.maxHullPoints, points.allSatisfy({ p3Valid($0) }), let build = P3HullBuilder.hull(points.map { simd_clamp($0, V3(repeating: -lim.maxExtent), V3(repeating: lim.maxExtent)) }) else { return rejectAdmission("Invalid shape geometry, reference or capacity") }
             let p = addPoly(build)
