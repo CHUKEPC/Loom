@@ -45,6 +45,22 @@ struct BoxWorld: LoomPlatformerWorld {
 }
 
 final class CoreTests: XCTestCase {
+    func testPixelArtParserPreservesWhitespaceAndUnicodeGraphemes() throws {
+        let palette: [(key: Character, rgba: UInt32)] = [("a", 0x112233FF), ("b", 0x667788FF), ("K", 0xCCDD00FF)]
+        let ascii = try LoomPixelArt.parse("a\tb \r\n.\u{000B}a", width: 2, height: 2, palette: palette)
+        XCTAssertEqual(ascii.indices, [1, 2, 0, 1])
+        XCTAssertEqual(ascii.palette, [0, 0x112233FF, 0x667788FF, 0xCCDD00FF])
+
+        let unicode = try LoomPixelArt.parse("K\u{2003}a", width: 2, height: 1, palette: palette)
+        XCTAssertEqual(unicode.indices, [3, 1])
+        let combined = try LoomPixelArt.parse("e\u{301}", width: 1, height: 1, palette: [("é", 0xABCDEF80)])
+        XCTAssertEqual(combined.indices, [1])
+
+        XCTAssertThrowsError(try LoomPixelArt.parse("a?\u{301}", width: 2, height: 1, palette: palette)) {
+            XCTAssertEqual($0 as? LoomPixelArtError, LoomPixelArtError("pixels data uses \"?\u{301}\", which is not in the palette"))
+        }
+    }
+
     func testPixelArtPremultipliesPaletteChannelsIndependently() {
         let art = LoomPixelArt(width: 4, height: 2,
                                palette: [0xFFFFFFFF, 0xFE010580, 0xFA8040FF, 0xABCDEF00],
