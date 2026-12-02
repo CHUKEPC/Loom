@@ -405,11 +405,12 @@ public struct LoomDeveloperCommand {
         let stem = file.deletingPathExtension().lastPathComponent
         var written: [String] = []
         let scenarios = try LoomScenarioFile.load(beside: file)
+        let document = try tools.compile(file)
         for name in scenarios.names {
-            let themed = try scenarios.resolve(name == "default" ? nil : name).theme != nil
-            for dark in themed ? [false] : [false, true] {
+            let scenario = try scenarios.resolve(name)
+            for dark in scenario.theme == nil ? [false, true] : [false] {
                 let output = folder.appendingPathComponent("\(stem)-\(name)\(dark ? "-dark" : "").png")
-                _ = try tools.shot(file, scenario: name == "default" ? nil : name, dark: dark, to: output)
+                _ = try tools.shotSummary(document, scenario: scenario, name: name, dark: dark, to: output)
                 written.append(output.path)
             }
         }
