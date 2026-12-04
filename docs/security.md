@@ -4,7 +4,7 @@ What a Loom document can and cannot do, the three trust levels, how hosts grant 
 
 ## The model in one paragraph
 
-External documents enter as UTF-8 `.loom` source and are compiled by the host; compiled `.loomb` bytes are trusted only when the host built them itself (bundled resources, or the reply of its own compiler). A document is data plus bytecode for a VM with no I/O: it can change its own state, call host library functions it was granted, and `emit` events the host decides how to handle. A file name, a plugin or override signature, or membership in a plugin package never grants the right to load bytecode.
+External documents enter as UTF-8 `.loom` source and are compiled by the host; compiled `.loomb` bytes are trusted only when the host built them itself (bundled resources, the reply of its own compiler, or its own cache of those replies signed with a key only the host holds, such as `LoomUserPrelude`'s). A document is data plus bytecode for a VM with no I/O: it can change its own state, call host library functions it was granted, and `emit` events the host decides how to handle. A file name, a plugin or override signature, or membership in a plugin package never grants the right to load bytecode.
 
 ## Trust levels
 
@@ -22,6 +22,7 @@ External documents enter as UTF-8 `.loom` source and are compiled by the host; c
 | Plugin source | Check the extension and UTF-8, compile at user trust (ideally in a sandboxed compiler process) and create a runtime in the plugin's `LoomDocumentScope`. |
 | Received file or attachment | `LoomFile.load(_:fileName:)`: `.loom` only, at most 1 MiB of UTF-8, compiled at untrusted. No save action, module resolver or user components; the file name has no effect on trust or on which screen it could replace. |
 | Override | `LoomScreenResolver` at `overrideTrust` (`.user` by default), with the state contract and optional signatures ([overrides.md](overrides.md)). |
+| User prelude | The override folder's `components.loom`, appended to the prelude. `LoomUserPrelude` recompiles the host's served screens with it off the calling thread, at the override's trust and libraries, with the same library and contract checks; locked and sensitive screens are skipped. Its disk cache is signed with the override signer and keyed by source, prelude, trust and ABI, and an entry that doesn't verify is never decoded ([overrides.md](overrides.md#user-prelude)). |
 
 ## Grants and scopes
 

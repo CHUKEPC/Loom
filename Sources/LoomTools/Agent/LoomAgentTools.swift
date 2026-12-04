@@ -22,6 +22,7 @@ public protocol LoomAgentHost: AnyObject {
     func retryChange(id: String) throws
     func components() -> String
     func writeComponents(_ source: String) throws
+    func revertComponents() throws
     func strings(matching query: String, limit: Int) -> [(key: String, value: String)]
     func demo(source: String, title: String, id: String?)
     var libraries: LoomLibraries { get }
@@ -45,6 +46,7 @@ extension LoomAgentHost {
     public func pendingChanges() -> [[String: Any]] { [] }
     public func markChangeFailed(id: String, reason: String) throws { throw LoomToolError("this host does not keep change records") }
     public func retryChange(id: String) throws { throw LoomToolError("this host does not keep change records") }
+    public func revertComponents() throws { throw LoomToolError("this host has no user component library to remove") }
 }
 
 public struct LoomToolSpec {
@@ -80,8 +82,9 @@ public final class LoomAgentTools {
         LoomToolSpec(name: "loom_revert_screen", description: "Removes a screen override so the bundled screen returns.", parameters: [("id", "string", "screen id")], required: ["id"]),
         LoomToolSpec(name: "loom_version", description: "Reports the host's flavour, build, Loom revision and ABI, and every screen change with the base it was made against and its state: current, reapplied (merged onto a newer screen), pending (waiting to be redone) or failed.", parameters: [], required: []),
         LoomToolSpec(name: "loom_pending_changes", description: "Lists changes that could not follow a newer bundled screen, with the user's request, the old diff and the reason. Redo one with loom_read_screen (now the new screen) and loom_write_screen; mark it failed if it can't be redone, or retry a failed one.", parameters: [("failed", "string", "screen id whose redo failed"), ("reason", "string", "why it failed"), ("retry", "string", "screen id of a failed change to queue again")], required: []),
-        LoomToolSpec(name: "loom_read_components", description: "Returns the user component library available to every override.", parameters: [], required: []),
-        LoomToolSpec(name: "loom_write_components", description: "Checks and replaces the user component library.", parameters: [("source", "string", "Loom source with component declarations only")], required: ["source"]),
+        LoomToolSpec(name: "loom_read_components", description: "Returns the user component library (components.loom) and the host prelude's shared constants with their values. The library follows the prelude in every override and, where the host recompiles its screens with it, in every screen that is not locked or sensitive.", parameters: [], required: []),
+        LoomToolSpec(name: "loom_write_components", description: "Checks and replaces the user component library. It may redefine a prelude constant (let pageInset = 24) or a prelude component; the later definition wins. Changing a shared constant is the preferred way to change spacing everywhere. dry_run returns the diff without writing.", parameters: [("source", "string", "Loom source with constant and component declarations only"), ("dry_run", "boolean", "check and return the diff without writing")], required: ["source"]),
+        LoomToolSpec(name: "loom_revert_components", description: "Removes the user component library, so every screen uses the host prelude again.", parameters: [], required: []),
         LoomToolSpec(name: "loom_demo", description: "Opens the Loom editor with a live preview so the user can see and try the source.", parameters: [("source", "string", "Loom source"), ("id", "string", "screen id (instead of source, or to save into)"), ("title", "string", "window title")], required: []),
     ] }
 
@@ -176,16 +179,28 @@ public final class LoomAgentTools {
             }
             return ["changes": host.pendingChanges()]
         case "loom_read_components":
-            return ["source": host.components()]
+            let source = host.components()
+            return ["source": source, "constants": LoomAgentTools.constantsReport(prelude: host.prelude, components: source)]
         case "loom_write_components":
             let source = try string(args, "source")
             do {
                 let libraries = host.overrideLibraries
                 let document = try LoomCompilation.document(source + "\nText(\"\")", prelude: host.prelude, libraries: libraries, trust: host.overrideTrust)
                 if let problem = libraries.violation(document, trust: host.overrideTrust) { throw LoomToolError(problem) }
+                let asPrelude = try LoomCompilation.document("Text(\"\")", prelude: [host.prelude, source].compactMap { $0 }.joined(separator: "\n"), libraries: libraries, trust: host.overrideTrust)
+                if let problem = libraries.violation(asPrelude, trust: host.overrideTrust) { throw LoomToolError(problem) }
             } catch { throw LoomToolError("components do not compile: \(error)") }
+            let written = LoomSyntax.components(source).map { $0.name }
+            let constants = LoomAgentTools.constants(in: source).map { $0.name }
+            if args["dry_run"] as? Bool == true {
+                let diff = LoomTextMerge.unifiedDiff(from: host.components(), to: source, name: "components.loom") ?? ""
+                return ["written": false, "components": written, "constants": constants, "diff": diff]
+            }
             try host.writeComponents(source)
-            return ["written": LoomSyntax.components(source).map { $0.name }]
+            return ["written": written, "constants": constants]
+        case "loom_revert_components":
+            try host.revertComponents()
+            return ["reverted": true]
         case "loom_demo":
             let id = try args["id"] == nil ? nil : screenId(args)
             guard let source = (args["source"] as? String) ?? id.flatMap({ host.source(of: $0) }) else { throw LoomToolError("pass source or id") }
@@ -224,6 +239,28 @@ public final class LoomAgentTools {
 
     public static func isValidScreenId(_ id: String) -> Bool {
         LoomScreenResolver.isValidScreenId(id)
+    }
+
+    public static func constants(in source: String?) -> [(name: String, value: String)] {
+        var found: [(name: String, value: String)] = []
+        for line in (source ?? "").split(separator: "\n", omittingEmptySubsequences: true) where line.hasPrefix("let ") {
+            let declaration = line.dropFirst(4)
+            guard let equals = declaration.firstIndex(of: "=") else { continue }
+            let name = declaration[..<equals].trimmingCharacters(in: .whitespaces)
+            let value = declaration[declaration.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            guard let first = name.first, first.isLetter || first == "_", name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }), !value.isEmpty else { continue }
+            found.append((name, value))
+        }
+        return found
+    }
+
+    static func constantsReport(prelude: String?, components: String) -> [[String: String]] {
+        let overridden = Dictionary(constants(in: components).map { ($0.name, $0.value) }, uniquingKeysWith: { _, last in last })
+        return constants(in: prelude).map { constant in
+            var entry = ["name": constant.name, "value": constant.value]
+            if let value = overridden[constant.name] { entry["user"] = value }
+            return entry
+        }
     }
 
     private func string(_ args: [String: Any], _ key: String) throws -> String {

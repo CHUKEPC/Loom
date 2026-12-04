@@ -17,12 +17,13 @@ public final class LoomDirectoryHost: LoomAgentHost {
     private let makeThemes: () -> [(name: String, theme: LoomTheme)]
     private let table: () -> [String: String]
 
-    public init(bundled: @escaping () -> [String: URL], overrides: URL, renderDirectory: URL, prelude: String?, vocabulary: LoomDocs.HostVocabulary = LoomDocs.HostVocabulary(), context: @escaping () -> LoomUIContext, themes: @escaping () -> [(name: String, theme: LoomTheme)] = { [] }, strings: @escaping () -> [String: String] = { [:] }, signer: LoomOverrideSigner? = nil, requireSignatures: Bool = false, grantsAppAccess: Bool = false) {
+    public init(bundled: @escaping () -> [String: URL], overrides: URL, renderDirectory: URL, prelude: String?, vocabulary: LoomDocs.HostVocabulary = LoomDocs.HostVocabulary(), context: @escaping () -> LoomUIContext, themes: @escaping () -> [(name: String, theme: LoomTheme)] = { [] }, strings: @escaping () -> [String: String] = { [:] }, signer: LoomOverrideSigner? = nil, requireSignatures: Bool = false, grantsAppAccess: Bool = false, userPrelude: LoomUserPrelude? = nil) {
         self.overrides = overrides
         self.bundled = bundled
         var resolver = LoomScreenResolver(directory: overrides, prelude: prelude, signer: signer, requireSignatures: requireSignatures)
         resolver.libraries = context().libraries
         resolver.grantsAppAccess = grantsAppAccess
+        resolver.userPrelude = userPrelude
         self.resolver = resolver
         self.renderDirectory = renderDirectory
         self.vocabulary = vocabulary
@@ -78,9 +79,18 @@ public final class LoomDirectoryHost: LoomAgentHost {
         let ids = Set(bundled().keys).union(overridden)
         let tracked = resolver.tracksVersions
         return ids.sorted().map { id in
-            guard overridden.contains(id) else { return (id, "bundled") }
+            guard overridden.contains(id) else { return (id, bundledOrigin(id)) }
             guard tracked else { return (id, "override") }
             return (id, resolver.activeOverrideSource(id: id) == nil ? "bundled, change waiting to be redone" : "override")
+        }
+    }
+
+    private func bundledOrigin(_ id: String) -> String {
+        switch resolver.userPrelude?.status(id: id) ?? .inactive {
+        case .inactive: return "bundled"
+        case .applied: return "bundled, with the user's components"
+        case let .waiting(reason): return "bundled, the user's components are not applied yet: \(reason)"
+        case let .fallback(reason): return "bundled, the user's components can't apply: \(reason)"
         }
     }
 
@@ -177,6 +187,10 @@ public final class LoomDirectoryHost: LoomAgentHost {
 
     public func writeComponents(_ source: String) throws {
         do { try resolver.writeComponents(source) } catch let e as LoomOverrideError { throw LoomToolError(e.description) }
+    }
+
+    public func revertComponents() throws {
+        do { try resolver.removeComponents() } catch let e as LoomOverrideError { throw LoomToolError(e.description) }
     }
 
     public func strings(matching query: String, limit: Int) -> [(key: String, value: String)] {

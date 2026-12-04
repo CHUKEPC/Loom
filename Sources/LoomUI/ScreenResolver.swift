@@ -5,6 +5,17 @@ public enum LoomScreenOrigin: Equatable {
     case bundled
     case override(URL)
     case rejectedOverride(URL, String)
+    case userPrelude(URL)
+    case userPreludeFallback(URL, String)
+
+    public var isUserChange: Bool { userChangeURL != nil }
+
+    public var userChangeURL: URL? {
+        switch self {
+        case let .override(url), let .userPrelude(url): return url
+        case .bundled, .rejectedOverride, .userPreludeFallback: return nil
+        }
+    }
 }
 
 public enum LoomModules {
@@ -50,6 +61,7 @@ public struct LoomScreenResolver {
     public var overrideTrust: LoomTrust = .user
     public var grantsAppAccess = false
     public var cache: LoomOverrideCompileCache?
+    public var userPrelude: LoomUserPrelude?
 
     public var documentTrust: LoomTrust { grantsAppAccess ? .app : overrideTrust }
 
@@ -83,15 +95,22 @@ public struct LoomScreenResolver {
 
     public var componentsURL: URL? { directory?.appendingPathComponent("components.loom") }
 
-    public var effectivePrelude: String? {
+    public var basePrelude: String? {
         #if DEBUG
-        let base = overrideTrust == .app ? Self.developmentPrelude?() ?? prelude : prelude
+        return overrideTrust == .app ? Self.developmentPrelude?() ?? prelude : prelude
         #else
-        let base = prelude
+        return prelude
         #endif
+    }
+
+    public var effectivePrelude: String? {
+        userComponents()?.prelude ?? basePrelude
+    }
+
+    public func userComponents() -> (url: URL, source: String, prelude: String)? {
         guard let url = componentsURL, let data = try? readSource(url), rejection(of: url, data: data) == nil,
-              let source = try? LoomFile.source(data, fileName: url.lastPathComponent) else { return base }
-        return [base, source].compactMap { $0 }.joined(separator: "\n")
+              let source = try? LoomFile.source(data, fileName: url.lastPathComponent) else { return nil }
+        return (url, source, [basePrelude, source].compactMap { $0 }.joined(separator: "\n"))
     }
 
     public static func signatureURL(_ url: URL) -> URL { url.appendingPathExtension("sig") }
@@ -230,6 +249,11 @@ public struct LoomScreenResolver {
         try write(Data(source.utf8), to: url)
     }
 
+    public func removeComponents() throws {
+        guard let url = componentsURL else { throw LoomOverrideError("no override folder") }
+        remove(url)
+    }
+
     private func remove(_ url: URL) {
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))
@@ -303,7 +327,7 @@ public struct LoomScreenResolver {
 
     public func resolve(id: String, bundled: Document) -> (Document, LoomScreenOrigin) {
         if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true { return (bundled, .bundled) }
-        guard let url = overrideURL(id: id) else { return (bundled, .bundled) }
+        guard let url = overrideURL(id: id) else { return userPrelude?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled) }
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))
         }

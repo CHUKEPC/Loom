@@ -1,6 +1,6 @@
 # Screens, overrides and signing
 
-How a host ships compiled screens, how a `.loom` override replaces one at run time, and how overrides are signed. Read it when you embed Loom screens in a host, edit a screen live, or decide which files a running app may load. The types are in LoomUI: `LoomScreenResolver`, `LoomOverrideWatcher`, `LoomOverrideCompileCache` and `LoomOverrideSigner`.
+How a host ships compiled screens, how a `.loom` override replaces one at run time, how a user prelude recompiles the rest, and how overrides are signed. Read it when you embed Loom screens in a host, edit a screen live, or decide which files a running app may load. The types are in LoomUI: `LoomScreenResolver`, `LoomOverrideWatcher`, `LoomOverrideCompileCache`, `LoomUserPrelude` and `LoomOverrideSigner`.
 
 ## Bundled screens
 
@@ -25,18 +25,39 @@ resolver.overrideTrust = .user
 let (document, origin) = resolver.resolve(id: "settings.main", bundled: bundledDocument)
 ```
 
-`resolve(id:bundled:)` returns the document to show and its `LoomScreenOrigin`: `.bundled`, `.override(url)` or `.rejectedOverride(url, reason)`. An override is rejected, and the bundled document returned, when:
+`resolve(id:bundled:)` returns the document to show and its `LoomScreenOrigin`: `.bundled`, `.override(url)`, `.rejectedOverride(url, reason)`, or, with a [user prelude](#user-prelude), `.userPrelude(url)` and `.userPreludeFallback(url, reason)`. `isUserChange` is true for `.override` and `.userPrelude`: such a document runs with `overrideLibraries` and the override's trust. An override is rejected, and the bundled document returned, when:
 - the file is not `.loom` source (`only .loom source files are accepted`; a `<id>.loomb` in the folder is always rejected);
 - `requireSignatures` is on and the signature is missing, wrong or cannot be checked;
 - it does not compile, or calls a library function above `overrideTrust` (default `.user`);
 - it breaks the state contract.
 
-`writeOverride(id:source:)`, `removeOverride(id:)` and `writeComponents(_:)` write and remove files (and their signatures). `writeOverride(id:binary:)` always throws. `exportDefault(id:source:)` writes `<id>.default.loom` only when its content differs from what is there.
+`writeOverride(id:source:)`, `removeOverride(id:)`, `writeComponents(_:)` and `removeComponents()` write and remove files (and their signatures). `writeOverride(id:binary:)` always throws. `exportDefault(id:source:)` writes `<id>.default.loom` only when its content differs from what is there.
+
+## User prelude
+
+`components.loom` follows the host prelude, so a later definition wins: `let pageInset = 24` changes a prelude constant for everything that compiles with it, and a component of the same name replaces the prelude's. Overrides always compile with it. A host that sets `resolver.userPrelude` (the watcher's `userPrelude`) and installs it shows every other screen compiled from its served source with it too:
+
+```swift
+let prelude = LoomOverrideWatcher.shared(overridesFolder).userPrelude
+resolver.userPrelude = prelude
+prelude.install(resolver: resolver, abi: hostABI, cacheDirectory: cachesFolder, servedKey: { id in servedRevision(id) }) { completion in
+    completion(servedScreens().map { screen in
+        LoomUserPrelude.Screen(id: screen.id, servedKey: servedRevision(screen.id), sourceID: screen.path, modules: LoomModules.fileResolver(root: screen.folder),
+                               source: { try? Data(contentsOf: screen.sourceURL) }, served: { screen.servedDocument() })
+    })
+}
+```
+
+- **Eligible screens.** Every screen the host lists, except locked ones (`LoomScreenResolver.lockedScreen`), ones the bundled document marks `meta sensitive`, and ones with an override: an override, valid or rejected, still wins.
+- **Same pipeline as an override.** Each source compiles with `effectivePrelude`, `overrideLibraries` and `documentTrust`, then passes `libraries.violation` and `contractViolation(_:against:)` against the served document. A failure is remembered with its reason, and `resolve` returns the served document with `.userPreludeFallback(url, reason)`; `status(id:)` reports the same for tools (`loom_list_screens`).
+- **Nothing compiles in `resolve`.** `install` and `refresh(ids:)` warm screens on a background queue, `maxConcurrent` (2) at a time, screens with a watcher subscription first. `resolve` only looks the screen up and decodes its compiled copy (the last 8 stay decoded); until it is warm it returns the served document with a waiting reason, and when the copy is ready the watcher notifies the screen's subscribers, so open screens reload in place and keep their state. A `components.loom` change clears the results before the watcher notifies anyone and warms again; deleting it returns every screen to `.bundled`. When `servedKey(id)` no longer matches the key a screen was warmed for, `resolve` shows the served document and warms that screen again. Hosts call `refresh()` after anything that changes served screens (an account becoming ready, a new update revision).
+- **Cache.** With a `cacheDirectory`, every result (failures too) is written as `<key>.loomc` with a signature sidecar, signed by the resolver's `signer`, or, when it has no key, by a random key that lives only as long as the `LoomUserPrelude`; only the index stays in memory. The key covers the source bytes, the effective prelude, the trust and the host's ABI, and the entry records the SHA-256 of every module the compile read, checked before reuse. An entry whose signature doesn't verify is compiled again and never decoded, and one that no longer decodes is deleted and compiled again. A restart reuses the entries; a full warm-up deletes the ones nothing refers to.
+- **Zero cost without it.** Without a valid `components.loom` the warm-up stops before asking the host for screens: no source reads, no compiles, nothing cached, and `resolve` returns what it would without a user prelude.
 
 ## Live reload
 
 - `LoomOverrideWatcher.shared(folder)` is one watcher per folder for the whole process; there is no per-view watcher or polling. Every screen host subscribes to its id (`subscribe(id:_:)`) when it is created, so screens reload whether or not they are on screen.
-- The watcher ignores `*.default.loom`, coalesces bursts of file events (`coalescing`, 0.15 s) and compares file contents, so only screens whose override changed are notified. A `components.loom` change notifies every screen.
+- The watcher ignores `*.default.loom`, coalesces bursts of file events (`coalescing`, 0.15 s) and compares file contents, so only screens whose override changed are notified. A `components.loom` change notifies every screen. `notify(_:)` notifies the subscribers of some ids without a file change; the user prelude uses it when a screen's compiled copy is ready.
 - Overrides compile off the main thread into `LoomOverrideCompileCache`, keyed by the file's bytes, the prelude and the trust. `start(warm:)` compiles every override present at launch in the background, so opening a screen whose override did not change compiles nothing.
 - A screen applies a new document on the main thread and keeps its state. An edit that fails to compile or is rejected keeps the document on screen; deleting the override brings back the bundled screen.
 - Release builds should create no override folder and no watcher.

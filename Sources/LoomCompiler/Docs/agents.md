@@ -17,7 +17,9 @@ You can read, write, test and show Loom screens and components with the Loom too
 | `loom_revert_screen {id}` | Removes the override; the bundled screen comes back. |
 | `loom_version {}` | When the host tracks versions: its flavour, build, revision and ABI, and every override with its request, a diff against the base it was made for, the base now, whether it is shown, and its state (`current`, `reapplied`, `pending`, `failed`). |
 | `loom_pending_changes {failed?, reason?, retry?}` | Overrides that could not follow a newer bundled screen, with the request, the old diff and the reason. Redo one with `loom_read_screen` (now the new screen) and `loom_write_screen`; `failed` marks a redo failed, `retry` queues a failed one again. |
-| `loom_read_components {}` / `loom_write_components {source}` | The user component library (`components.loom`, component declarations only). |
+| `loom_read_components {}` | The user component library (`components.loom`) and the host prelude's shared constants with their values (`constants`, with `user` when the library changes one). |
+| `loom_write_components {source, dry_run?}` | Checks and replaces the library: constant (`let pageInset = 24`) and component declarations only. A later definition wins, so a constant or component here replaces the prelude's in every override and, when the host recompiles its screens with the library, in every screen that isn't locked or sensitive. Changing a shared constant is the way to change spacing everywhere. `dry_run` returns the diff without writing. |
+| `loom_revert_components {}` | Removes the library; every screen uses the host prelude again. |
 | `loom_demo {source or id, title?}` | Opens the editor with a live preview, so the user can see and try the result. |
 
 `loom_docs` takes a topic (`start`, `state`, `lists`, `testing`, …), a topic and a heading (`"lists sticky"`), a view, modifier or function name (`"Toggle"`, `"reveal"`), or `"search <text>"`.
@@ -34,7 +36,7 @@ Three topics are generated: `reference` (every view, property, function and comp
 ## Rules
 
 - Use theme tokens, prelude components (host only; standalone `loomc` has none) and `l10n` keys. Keep geometry on whole points.
-- Write components for anything used twice (`loom_write_components`).
+- Write components for anything used twice (`loom_write_components`). To change spacing on every screen, redefine the prelude constant (`loom_read_components` lists them) instead of editing screens one by one.
 - Never remove state slots or change event names the host handles; the host relies on them.
 - Overrides and agent documents run at `user` trust: functions with `app` access and custom `shader` blocks don't compile there.
 - Screens should be fast: avoid deep nesting where a prelude row exists, and use `List` for long collections.
