@@ -155,6 +155,14 @@ The shared container stacks members in document order, in Liquid Glass and in th
 
 ## Other host hooks
 
+### Elastic tab selection
+
+A host that installs `LoomTabGroup` can opt an individual document into elastic selection with `meta tabGroupElasticSelection = true`, alongside its existing `tabGroup` and `tabGroupState` metadata. It is off when omitted or false; it does not change other tab groups or segments.
+
+The named group stretches with the pointer only while its state has `reorder: false` and Reduce Motion is off. Press and release use the glass lift springs. Dragging follows both axes, including movement below the selection threshold and beyond the first or last tab. The lifted selection lens adds one-third of the container's translation in each axis, compensated for its scale; tab slots and selection targets do not move in layout coordinates.
+
+Release and animated cancellation spring back. Nonanimated cancellation, selection replacement, item or size changes, hiding, detachment and accessibility display changes reset immediately. Reordering-enabled groups keep their existing behavior, including quick selection drags. This option uses the group's existing layer and works with native or fallback selection lenses; it does not require `glass(interactive: true)`.
+
 ### Gradient spaces
 
 `gradient(space:"name", samples: 8)` fills the element with a vertical gradient whose colours the host gives in its own coordinates.

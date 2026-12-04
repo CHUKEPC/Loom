@@ -5367,6 +5367,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if window == nil { finishAllReveals() }
         if window == nil { endPaging() }
         if window == nil { cancelToggleDrag(); removeToggleEscape() }
+        if window == nil { plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false) }
         observeKeyWindow(window)
         if window == nil { clearTextSelection(); updateLinkCursor(nil) }
         if window != nil {
@@ -5385,6 +5386,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
 
     public override func viewDidHide() {
         super.viewDidHide()
+        plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
         releasePointerLock()
         frameClock?.refresh()
         refreshInlinePlayback()

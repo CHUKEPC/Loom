@@ -102,6 +102,9 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     weak var view: LoomView?
     let groupId: String
     let stateName: String
+    private let elasticSelection: Bool
+    private weak var elasticElement: Element?
+    private weak var elasticLayer: LoomLayer?
     private(set) weak var group: Element?
     private weak var itemsContainer: Element?
     private(set) var items: [Element] = []
@@ -113,6 +116,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     private var scales: [ObjectIdentifier: CGFloat] = [:]
     private var size: CGSize = .zero
     private var itemKeys: [ObjectIdentifier] = []
+    private var itemIDs: [String] = []
     let host = LoomLensLayers.plain()
     let pill = LoomLensLayers.plain()
     let liftedPlate = LoomLensLayers.plain()
@@ -133,6 +137,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         self.view = view
         groupId = document.meta["tabGroup"]?.asString ?? ""
         stateName = document.meta["tabGroupState"]?.asString ?? "tabGroup"
+        elasticSelection = document.meta["tabGroupElasticSelection"] == .bool(true)
         pill.masksToBounds = true
         pill.loomContinuousCorners = true
         liftedPlate.opacity = 0
@@ -230,17 +235,18 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     func sync(_ view: LoomView) {
         guard let root = view.runtime.root as Element? else { return }
         guard let group = element(groupId, in: root), !group.style.hidden else {
-            if self.group != nil || !items.isEmpty {
+            if self.group != nil || !items.isEmpty || elasticLayer != nil {
                 cancelSelection(animated: false)
                 items = []
                 itemKeys = []
+                itemIDs = []
                 self.group = nil
                 host.removeFromSuperlayer()
                 lens?.reset()
             }
             return
         }
-        self.group = group
+        let groupChanged = self.group !== group
         let container = element(groupId + ".items", in: group) ?? group
         itemsContainer = container
         var found: [Element] = []
@@ -249,18 +255,22 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             if e.style.id.hasPrefix(prefix), !found.contains(where: { e.isDescendant(of: $0) }) { found.append(e) }
         }
         let keys = found.map(ObjectIdentifier.init)
+        let ids = found.map(\.style.id)
         let st = state()
+        let selectedChanged = st.selected != selectedIndex
         let groupFrame = view.absoluteFrame(group)
         let sizeChanged = groupFrame.size != size
         let membershipChanged = Set(keys) != Set(itemKeys)
-        if st.hidden || sizeChanged || membershipChanged {
+        if st.hidden || sizeChanged || membershipChanged || groupChanged || (elasticSelection && !allowsReordering && (selectedChanged || keys != itemKeys || ids != itemIDs)) {
             cancelSelection(animated: false)
         }
         if reorderAllowedChanged(st.reorder) {
             cancelSelection(animated: false)
         }
+        self.group = group
         items = found
         itemKeys = keys
+        itemIDs = ids
         size = groupFrame.size
         if membershipChanged || sizeChanged {
             offsets = offsets.filter { keys.contains($0.key) }
@@ -268,7 +278,6 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         }
         attachHost(view, container: container)
         updateTheme(view)
-        let selectedChanged = st.selected != selectedIndex
         selectedIndex = max(0, min(items.count - 1, st.selected))
         if st.hidden { return }
         if updateLensMode() || membershipChanged || sizeChanged {
@@ -473,23 +482,61 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         if heldPosition != nil {
             set(items[index], offset: center - restFrame(items[index]).midX - hostOrigin().x, scale: nil, transition: .immediate)
         }
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.gesture != nil, event.window === self.view?.window, event.keyCode == 53 else { return event }
-            self.cancelSelection(animated: true)
-            return nil
-        }
         if let window = view?.window {
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.gesture != nil, event.window === self.view?.window, event.keyCode == 53 else { return event }
+                self.cancelSelection(animated: true)
+                return nil
+            }
             resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
                 self?.cancelSelection(animated: true)
             }
         }
         updateSelection(animated: true)
+        if gesture != nil, elasticSelection, !allowsReordering, !reduceMotion, let group, let layer = group.renderObject as? LoomLayer {
+            elasticElement = group
+            elasticLayer = layer
+            updateElasticSelection(stretch: .zero, spring: .liftOn)
+        }
+    }
+
+    private func updateElasticSelection(stretch: CGPoint, spring: LoomSpring? = nil) {
+        guard let element = elasticElement, let layer = elasticLayer, layer.owner === element, element.renderObject === layer else { return }
+        let press = LoomGlassTouch.transform(size: size, tracking: true, stretch: stretch)
+        LoomGlassTouch.apply(layer, press, spring: spring)
+        view?.followGlassPress(element, press: press, spring: spring)
+    }
+
+    private func resetElasticSelection(animated: Bool = false) {
+        guard let element = elasticElement, let layer = elasticLayer, layer.owner === element, element.renderObject === layer else {
+            if let element = elasticElement { view?.followGlassPress(element, press: nil, spring: nil) }
+            elasticElement = nil
+            elasticLayer = nil
+            return
+        }
+        let spring: LoomSpring? = animated && layer.pressTransform != nil ? .liftOff : nil
+        LoomGlassTouch.apply(layer, nil, spring: spring)
+        view?.followGlassPress(element, press: nil, spring: spring)
+        if !animated {
+            elasticElement = nil
+            elasticLayer = nil
+        }
     }
 
     func updateSelection(at point: CGPoint, timestamp: TimeInterval, updatesFrames: Bool = true) {
         guard var gesture else { return }
+        if elasticSelection, !allowsReordering {
+            if reduceMotion {
+                resetElasticSelection()
+            } else {
+                updateElasticSelection(stretch: CGPoint(x: point.x - gesture.start.x, y: point.y - gesture.start.y))
+            }
+        }
         let delta = point.x - gesture.start.x
-        guard gesture.isDragging || abs(delta) >= 3 else { return }
+        guard gesture.isDragging || abs(delta) >= 3 else {
+            if elasticSelection, !allowsReordering { updateLens(transition: .immediate) }
+            return
+        }
         let startedDragging = !gesture.isDragging
         if startedDragging {
             gesture.reordersTabs = allowsReordering && items.count > 1 && timestamp > gesture.pressedAt + LoomTabGroup.holdDuration
@@ -520,7 +567,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             }
             updateItemFrames(transition: reorderTransition)
             updateLens(transition: gesture.sourceIndex == selectedIndex ? .immediate : reorderTransition)
-        } else if changed {
+        } else if changed || (elasticSelection && !allowsReordering) {
             updateSelection(animated: false)
         }
     }
@@ -591,6 +638,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
 
     func cancelSelection(animated: Bool = true) {
         guard let gesture else {
+            if !animated { resetElasticSelection() }
             if !animated, pickupItem != nil || pickupLens != nil || pickupPlate != nil {
                 clearPickup()
                 updateLens(transition: .immediate)
@@ -609,6 +657,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     private func finishGesture(transition: LoomTabGroupTransition = .immediate, updateFrames: Bool = true) {
         let previous = gesture
         gesture = nil
+        resetElasticSelection(animated: transition.duration > 0 && previous != nil && !allowsReordering && !reduceMotion)
         if let previous {
             if updateFrames, previous.reordersTabs || previous.heldPosition != nil {
                 updateItemFrames(transition: transition)
@@ -677,6 +726,9 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
         } else {
             frame = layout.selectionFrame(at: position, lifted: lifted, nativeLens: lens != nil)
             frame = frame.offsetBy(dx: -hostOrigin().x, dy: -hostOrigin().y)
+        }
+        if elasticSelection, !allowsReordering, lifted, let transform = elasticLayer?.pressTransform {
+            frame = frame.offsetBy(dx: transform.m41 / max(0.001, transform.m11) / 3, dy: transform.m42 / max(0.001, transform.m22) / 3)
         }
         if let lens {
             let sources: [LoomLensSource] = reorderGesture != nil || pickupItem != nil ? [] : items.compactMap { e in
