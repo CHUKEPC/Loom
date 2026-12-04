@@ -11,11 +11,14 @@ public enum LoomCompiler {
 
     public struct PreparedPrelude {
         fileprivate let components: [String: ComponentAST]
+        fileprivate let constants: [(name: String, value: ExprAST, loc: Location)]
 
         public init(_ source: String) throws {
             var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase)
             var parser = Parser(try lexer.tokens())
-            components = try parser.file().components
+            let file = try parser.file()
+            components = file.components
+            constants = file.state.filter { file.constantNames.contains($0.0) }.map { (name: $0.0, value: $0.1, loc: $0.2) }
         }
     }
 
@@ -79,6 +82,12 @@ public enum LoomCompiler {
             for (name, component) in prelude.components where file.components[name] == nil {
                 file.components[name] = component
                 preludeComponents.insert(name)
+            }
+            if !prelude.constants.isEmpty {
+                var linked = graph ?? ModuleGraph()
+                linked.prelude = prelude.components
+                linked.addPreludeConstants(prelude.constants)
+                graph = linked
             }
         }
         var gen = Codegen(file: file)
@@ -147,6 +156,11 @@ final class Scope {
         if params[name] != nil { return nil }
         if let p = parent { return p.lookupLocal(name) }
         return caller?.lookupLocal(name)
+    }
+
+    func declaresOwn(_ name: String) -> Bool {
+        if locals[name] != nil || params[name] != nil { return true }
+        return parent?.declaresOwn(name) ?? false
     }
 
     func lookupParam(_ name: String) -> (ExprAST, Scope)? {
@@ -1994,7 +2008,9 @@ struct Codegen {
         case let .literal(v): code.append(.push(v))
         case let .enumCase(name): code.append(.push(.string(name)))
         case let .ident(name, l):
-            if let local = scope.lookupLocal(name) {
+            if try emitPreludeConstant(name, loc: l, scope: scope, code: &code) {
+                break
+            } else if let local = scope.lookupLocal(name) {
                 code.append(.local(local))
             } else if let (ast, s) = scope.lookupParam(name) {
                 try emit(ast, s, &code)

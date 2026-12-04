@@ -33,6 +33,27 @@ struct ModuleGraph {
         visibleTypes[module]?[name] ?? name
     }
 
+    static let preludeModule = -1
+
+    func preludeConstant(_ name: String) -> String? {
+        visible[ModuleGraph.preludeModule]?[name]
+    }
+
+    mutating func addPreludeConstants(_ entries: [(name: String, value: ExprAST, loc: Location)]) {
+        var added: [String] = []
+        for entry in entries {
+            let key = "@prelude.\(entry.name)"
+            constants[key] = (entry.value, entry.loc)
+            origins[key] = ModuleGraph.preludeModule
+            visible[ModuleGraph.preludeModule, default: [:]][entry.name] = key
+            added.append(key)
+            for module in [0] + Array(sources.keys) where visible[module]?[entry.name] == nil {
+                visible[module, default: [:]][entry.name] = key
+            }
+        }
+        orderedConstants = added + orderedConstants
+    }
+
     struct Linker {
         let resolver: LoomModuleResolver
         var graph = ModuleGraph()
@@ -230,7 +251,16 @@ extension FileAST {
 extension Codegen {
     mutating func emitModuleConstant(_ name: String, scope: Scope, code: inout [LoomCore.Instr]) throws -> Bool {
         guard let modules else { return false }
-        let key = modules.symbol(name, module: scope.module)
+        return try emitModuleConstant(key: modules.symbol(name, module: scope.module), name: name, code: &code)
+    }
+
+    mutating func emitPreludeConstant(_ name: String, loc: Location, scope: Scope, code: inout [LoomCore.Instr]) throws -> Bool {
+        guard loc.offset >= LoomCompiler.preludeBase, scope.module == 0, let key = modules?.preludeConstant(name), !scope.declaresOwn(name) else { return false }
+        return try emitModuleConstant(key: key, name: name, code: &code)
+    }
+
+    private mutating func emitModuleConstant(key: String, name: String, code: inout [LoomCore.Instr]) throws -> Bool {
+        guard let modules else { return false }
         if let value = moduleValues[key] {
             code.append(.push(value))
             return true
