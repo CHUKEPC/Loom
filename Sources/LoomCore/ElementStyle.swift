@@ -164,6 +164,7 @@ public struct ElementStyle {
     public var aboveNatives: Bool { element.storedStyle.aboveNatives }
     public var belowNatives: Bool { element.storedStyle.belowNatives }
     public var scrollIndicators: Bool { element.storedStyle.scrollIndicators }
+    public var bendsBottom: Bool { element.storedStyle.bendsBottom }
     public var yieldsToControls: Bool { element.storedStyle.yieldsToControls }
     public var declinesFocus: Bool { element.storedStyle.declinesFocus }
     public var hitThrough: Bool { element.storedStyle.hitThrough }

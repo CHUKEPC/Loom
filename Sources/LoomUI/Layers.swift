@@ -2442,6 +2442,32 @@ final class ScrollLayer: LoomLayer {
             hideIndicator()
         }
     }
+    private var bend: LoomScrollBend?
+    var bendsBottom = false {
+        didSet {
+            guard bendsBottom != oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            if bendsBottom, let bend = LoomScrollBend() {
+                self.bend = bend
+                insertSublayer(bend.clip, below: indicator)
+                insertSublayer(bend.edge, below: indicator)
+                bend.viewport.addSublayer(content)
+            } else if let bend {
+                insertSublayer(content, below: indicator)
+                bend.remove()
+                self.bend = nil
+            }
+        }
+    }
+
+    static func holding(_ content: CALayer) -> ScrollLayer? {
+        let parent = content.superlayer
+        let scroll = parent as? ScrollLayer ?? parent?.superlayer?.superlayer as? ScrollLayer
+        return scroll?.content === content ? scroll : nil
+    }
+
     var revealFrom: CGPoint?
     var revealTarget: CGFloat = 0
     var glideTrack: LoomGlideTrack?
@@ -2491,6 +2517,7 @@ final class ScrollLayer: LoomLayer {
     func apply(offset: CGPoint, contentSize: CGSize) {
         appliedOffset = offset
         appliedContentSize = contentSize
+        bend?.layout(bounds.size)
         let s = max(1, contentsScale)
         let position = CGPoint(x: (-offset.x * s).rounded() / s, y: (-(offset.y - glideLead) * s).rounded() / s)
         if content.position != position { content.position = position }

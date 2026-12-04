@@ -1060,7 +1060,7 @@ final class Renderer {
         }
         CATransaction.setDisableActions(true)
         let content = layer.superlayer
-        let shiftedWithContent = content.map { (($0.superlayer as? ScrollLayer)?.content === $0) } ?? false
+        let shiftedWithContent = content.map { ScrollLayer.holding($0) != nil } ?? false
         layer.position = CGPoint(x: position.x, y: position.y + (shiftedWithContent ? 0 : scrollShift))
         return curve.animation(keyPath: "opacity", from: opacity, to: 0)
     }
@@ -1599,7 +1599,7 @@ final class Renderer {
             }
         }
         e.pinnedRow = pin
-        let scrollLayer = host.superlayer as? ScrollLayer
+        let scrollLayer = ScrollLayer.holding(host)
         if let o = old?.row, o !== pin?.row, let sl = scrollLayer, !sl.counterKeys.isEmpty { sl.syncPinned([], unpinned: Renderer.topLayers(o)) }
         guard let p = pin else { return }
         if !forced && old?.row === p.row && old?.dy == p.dy && p.row.children.allSatisfy({ $0.rendered && !$0.touched }) { return }
@@ -2179,6 +2179,7 @@ final class Renderer {
                 }
                 s.horizontal = e.kind == .hscroll
                 s.showsIndicator = e.style.scrollIndicators
+                s.bendsBottom = !s.horizontal && e.style.bendsBottom
                 if s.lastOffset != e.scrollOffset || sizeChanged || s.lastContentSize != e.contentSize || activeCreateMargin > createMargin {
                     childRevisit = true
                     s.lastOffset = e.scrollOffset

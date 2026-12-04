@@ -174,6 +174,7 @@ public enum PropKey: UInt8, CaseIterable {
     case secretText
     case contentInsets, scrollerInsets
     case onLook
+    case bendsBottom
 
     static let byName: [String: PropKey] = {
         var r: [String: PropKey] = [:]

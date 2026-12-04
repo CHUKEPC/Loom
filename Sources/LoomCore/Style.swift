@@ -257,6 +257,7 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     var aboveNatives: Bool = false
     var belowNatives: Bool = false
     var scrollIndicators: Bool = true
+    var bendsBottom: Bool = false
     var yieldsToControls: Bool = false
     var declinesFocus: Bool = false
     var hitThrough: Bool = false
@@ -1928,6 +1929,11 @@ public struct Style: Hashable {
         set { mutateRare { $0.scrollIndicators = newValue } }
     }
 
+    public var bendsBottom: Bool {
+        get { rare?.v.bendsBottom ?? false }
+        set { mutateRare { $0.bendsBottom = newValue } }
+    }
+
     public var yieldsToControls: Bool {
         get { rare?.v.yieldsToControls ?? false }
         set { mutateRare { $0.yieldsToControls = newValue } }
@@ -2521,6 +2527,7 @@ public struct Style: Hashable {
         case .aboveNatives: aboveNatives = v.isTruthy
         case .belowNatives: belowNatives = v.isTruthy
         case .scrollIndicators: scrollIndicators = v.isTruthy
+        case .bendsBottom: bendsBottom = v.isTruthy
         case .yieldsToControls: yieldsToControls = v.isTruthy
         case .takesFocus: declinesFocus = !v.isTruthy
         case .hitThrough: hitThrough = v.isTruthy

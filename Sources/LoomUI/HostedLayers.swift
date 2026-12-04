@@ -208,7 +208,7 @@ extension Renderer {
             if layer === root { return content ?? root }
             if layer.isHidden { return nil }
             let parent = layer.superlayer
-            if content == nil, let scroll = parent as? ScrollLayer, scroll.content === layer { content = layer }
+            if content == nil, ScrollLayer.holding(layer) != nil { content = layer }
             current = parent
         }
         return nil
