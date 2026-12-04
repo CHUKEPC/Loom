@@ -36,6 +36,10 @@ public final class LoomShape {
 
     public static let empty = LoomShape(id: 1, keys: [])
 
+    static func detached(sorted keys: [String]) -> LoomShape {
+        keys.isEmpty ? empty : LoomShape(id: UInt32.max, keys: keys)
+    }
+
     static let lock = NSLock()
     private static var table: [[String]: LoomShape] = [[]: empty]
     private static var nextId: UInt32 = 2

@@ -326,7 +326,10 @@ public struct LoomScreenResolver {
     }
 
     public func resolve(id: String, bundled: Document) -> (Document, LoomScreenOrigin) {
-        if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true { return (bundled, .bundled) }
+        if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true {
+            userPrelude?.refuse(id)
+            return (bundled, .bundled)
+        }
         guard let url = overrideURL(id: id) else { return userPrelude?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled) }
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))

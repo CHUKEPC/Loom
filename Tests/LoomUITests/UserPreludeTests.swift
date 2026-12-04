@@ -94,13 +94,14 @@ final class UserPreludeTests: XCTestCase {
         providerCalls += 1
         guard !unavailable else { return nil }
         return sources.keys.sorted().map { id in
-            LoomUserPrelude.Screen(id: id, servedKey: served[id] ?? "", source: { [weak self] in self?.sources[id].map { Data($0.utf8) } }, served: { [weak self] in try? self?.bundled(id) })
+            LoomUserPrelude.Screen(id: id, servedKey: served[id] ?? "", source: { [weak self] in self?.sources[id].map { Data($0.utf8) } })
         }
     }
 
     func install(_ store: LoomUserPrelude, abi: String = "abi-1", cache: Bool = true) -> LoomScreenResolver {
         let resolver = resolver(store)
-        store.install(resolver: resolver, abi: abi, cacheDirectory: cache ? cacheDirectory : nil, servedKey: { [weak self] in self?.served[$0] ?? "" }, screens: { [weak self] completion in completion(self?.screens()) })
+        let folder: URL? = cache ? cacheDirectory : nil
+        store.install(resolver: resolver, abi: abi, cacheDirectory: folder, servedKey: { [weak self] in self?.served[$0] ?? "" }, screens: { [weak self] completion in completion(self?.screens()) })
         XCTAssertTrue(store.waitUntilIdle())
         return resolver
     }
@@ -126,6 +127,11 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(store.compiles, 0)
         XCTAssertEqual(counter.counts.main + counter.counts.background, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: cacheDirectory.path), "nothing is written to the cache")
+        var evaluated = 0
+        let lazy = LoomUserPrelude()
+        lazy.install(resolver: self.resolver(lazy), abi: { evaluated += 1; return "abi" }(), cacheDirectory: { evaluated += 1; return nil }(), servedKey: { _ in "" }, screens: { _ in evaluated += 1 })
+        XCTAssertTrue(lazy.waitUntilIdle())
+        XCTAssertEqual(evaluated, 0, "the host's ABI, cache folder and screen list are never asked for")
         for id in ["settings.main", "settings.rows", "player"] {
             let bundled = try bundled(id)
             let (document, origin) = resolver.resolve(id: id, bundled: bundled)
@@ -170,7 +176,7 @@ final class UserPreludeTests: XCTestCase {
             XCTAssertEqual(text(document), "20", id)
             XCTAssertEqual(store.status(id: id), .inactive, id)
         }
-        XCTAssertEqual(store.compiles, 3, "only the three eligible screens compile")
+        XCTAssertEqual(store.compiles, 4, "the three eligible screens and the sensitive one compile; locked screens never do, and the resolver refuses the sensitive one when it is shown")
     }
 
     func testFailuresShowTheServedScreenWithTheReason() throws {
@@ -205,12 +211,23 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(third.resolve(id: "settings.rows", bundled: rows).1, .userPreludeFallback(components, LoomUserPrelude.sourcesUnavailableReason))
     }
 
+    func testABrokenContractIsCaughtWhenTheScreenIsShown() throws {
+        sources["settings.rows"] = "Inset { Text(rowInset) }"
+        try writeComponents("let pageInset = 40")
+        let store = LoomUserPrelude()
+        let resolver = install(store)
+        let rows = try bundled("settings.rows")
+        let (document, origin) = resolver.resolve(id: "settings.rows", bundled: rows)
+        XCTAssertEqual(document, rows)
+        XCTAssertEqual(origin, .userPreludeFallback(directory.appendingPathComponent("components.loom"), "missing state: query"))
+    }
+
     func testAMissingSourceFallsBackWithTheReason() throws {
         try writeComponents("let pageInset = 40")
         let store = LoomUserPrelude()
         let resolver = resolver(store)
         store.install(resolver: resolver, abi: "abi-1", cacheDirectory: nil, servedKey: { _ in "" }, screens: { completion in
-            completion([LoomUserPrelude.Screen(id: "settings.main", source: { nil }, served: { [weak self] in try? self?.bundled("settings.main") })])
+            completion([LoomUserPrelude.Screen(id: "settings.main", source: { nil })])
         })
         XCTAssertTrue(store.waitUntilIdle())
         let bundled = try bundled("settings.main")
@@ -235,7 +252,7 @@ final class UserPreludeTests: XCTestCase {
         try writeComponents("let pageInset = 40")
         let first = LoomUserPrelude()
         _ = install(first)
-        XCTAssertEqual(first.compiles, 3)
+        XCTAssertEqual(first.compiles, 4)
 
         let restarted = LoomUserPrelude()
         let resolver = install(restarted)
@@ -248,20 +265,20 @@ final class UserPreludeTests: XCTestCase {
         try writeComponents("let pageInset = 30")
         restarted.componentsChanged()
         XCTAssertTrue(restarted.waitUntilIdle())
-        XCTAssertEqual(restarted.compiles, 3, "a new prelude compiles every eligible screen again")
+        XCTAssertEqual(restarted.compiles, 4, "a new prelude compiles every eligible screen again")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "30")
 
         sources["settings.main"] = "state on = false\nText(pageInset + 1)"
         restarted.refresh()
         XCTAssertTrue(restarted.waitUntilIdle())
-        XCTAssertEqual(restarted.compiles, 4, "a changed source compiles only that screen")
+        XCTAssertEqual(restarted.compiles, 5, "a changed source compiles only that screen")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "31")
 
         let newBuild = LoomUserPrelude()
         _ = install(newBuild, abi: "abi-2")
-        XCTAssertEqual(newBuild.compiles, 3, "another ABI never reuses compiled copies")
+        XCTAssertEqual(newBuild.compiles, 4, "another ABI never reuses compiled copies")
         let names = try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path).filter { $0.hasSuffix(".loomc") }
-        XCTAssertEqual(names.count, 3, "a full warm-up removes copies nothing refers to")
+        XCTAssertEqual(names.count, 4, "a full warm-up removes copies nothing refers to")
     }
 
     func testATamperedCacheEntryIsNeverLoaded() throws {
@@ -275,7 +292,7 @@ final class UserPreludeTests: XCTestCase {
         }
         let restarted = LoomUserPrelude()
         let resolver = install(restarted)
-        XCTAssertEqual(restarted.compiles, 3, "a changed copy fails its signature and compiles again")
+        XCTAssertEqual(restarted.compiles, 4, "a changed copy fails its signature and compiles again")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "40")
     }
 
@@ -298,7 +315,7 @@ final class UserPreludeTests: XCTestCase {
         let (document, origin) = resolver.resolve(id: "settings.main", bundled: bundled)
         XCTAssertEqual(origin, .userPrelude(directory.appendingPathComponent("components.loom")), "a copy the engine can't read any more is dropped and compiled again")
         XCTAssertEqual(text(document), "40")
-        XCTAssertEqual(store.compiles, 4)
+        XCTAssertEqual(store.compiles, 5)
     }
 
     func testWithoutAnInstallKeyCopiesAreSignedForThisSessionOnly() throws {
@@ -308,7 +325,8 @@ final class UserPreludeTests: XCTestCase {
             resolver.libraries = OverrideAccessTests.libraries()
             resolver.grantsAppAccess = true
             resolver.userPrelude = store
-            store.install(resolver: resolver, abi: "abi-1", cacheDirectory: cacheDirectory, servedKey: { _ in "" }, screens: { [weak self] completion in completion(self?.screens()) })
+            let folder = cacheDirectory
+            store.install(resolver: resolver, abi: "abi-1", cacheDirectory: folder, servedKey: { _ in "" }, screens: { [weak self] completion in completion(self?.screens()) })
             XCTAssertTrue(store.waitUntilIdle())
             return resolver
         }
@@ -317,10 +335,33 @@ final class UserPreludeTests: XCTestCase {
         let (document, origin) = resolver.resolve(id: "settings.main", bundled: try bundled("settings.main"))
         XCTAssertEqual(origin, .userPrelude(directory.appendingPathComponent("components.loom")))
         XCTAssertEqual(text(document), "40")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path).filter { $0.hasSuffix(".loomc") }.count, 3, "compiled copies stay on disk, not in memory")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path).filter { $0.hasSuffix(".loomc") }.count, 4, "compiled copies stay on disk, not in memory")
         let restarted = LoomUserPrelude()
         _ = keyless(restarted)
-        XCTAssertEqual(restarted.compiles, 3, "another session can't verify them, so it compiles again")
+        XCTAssertEqual(restarted.compiles, 4, "another session can't verify them, so it compiles again")
+    }
+
+    func testTheWarmUpReadsOnlyTheHeaderAndInternsNoShapes() throws {
+        let source = "import host\nstate data = [\"zzUserPreludeA\": 1, \"zzUserPreludeB\": 2]\nText(\"\\(data.zzUserPreludeA)\").onTap { host.logout() }"
+        var bytes = [UInt8](try LoomCompiler.compile(source, libraries: OverrideAccessTests.libraries(), trust: .app).encoded())
+        let from = Array("zzUserPrelude".utf8), to = Array("zyUserPrelude".utf8)
+        var index = 0
+        while index + from.count <= bytes.count {
+            if Array(bytes[index..<index + from.count]) == from { bytes.replaceSubrange(index..<index + from.count, with: to) }
+            index += 1
+        }
+        let data = Data(bytes)
+        let before = LoomShape.of(sorted: ["zzProbeBefore"]).id
+        let summary = try Document.summary(of: data, limits: .bundled)
+        XCTAssertEqual(LoomShape.of(sorted: ["zzProbeAfter"]).id, before + 1, "reading the header interns none of the document's record shapes")
+        let decoded = try Document(data: data, limits: .bundled)
+        XCTAssertEqual(LoomShape.of(sorted: ["zzProbeLast"]).id, before + 3, "a full decode interns them")
+        XCTAssertEqual(summary.state, decoded.state.map { $0.name })
+        XCTAssertEqual(summary.functions, decoded.functions)
+        XCTAssertEqual(summary.title, decoded.title)
+        let libraries = OverrideAccessTests.libraries().refusingSensitive()
+        XCTAssertEqual(libraries.violation(functionNames: summary.functions, trust: .app), libraries.violation(decoded, trust: .app))
+        XCTAssertNotNil(libraries.violation(functionNames: summary.functions, trust: .app))
     }
 
     func testResolveNeverCompilesOnTheCallingThread() throws {
@@ -329,7 +370,8 @@ final class UserPreludeTests: XCTestCase {
         let resolver = resolver(store)
         let bundled = try bundled("settings.main")
         let gate = DispatchSemaphore(value: 0)
-        store.install(resolver: resolver, abi: "abi-1", cacheDirectory: cacheDirectory, servedKey: { [weak self] in self?.served[$0] ?? "" }, screens: { [weak self] completion in
+        let folder = cacheDirectory
+        store.install(resolver: resolver, abi: "abi-1", cacheDirectory: folder, servedKey: { [weak self] in self?.served[$0] ?? "" }, screens: { [weak self] completion in
             let list = self?.screens()
             DispatchQueue.global().async {
                 gate.wait()
@@ -349,7 +391,7 @@ final class UserPreludeTests: XCTestCase {
             XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).1, .userPrelude(components))
         }
         XCTAssertEqual(counter.counts.main, 0, "resolve only decodes the compiled copy")
-        XCTAssertEqual(counter.counts.background, 3)
+        XCTAssertEqual(counter.counts.background, 4)
     }
 
     func testAServedScreenChangeCompilesThatScreenAgain() throws {
@@ -364,7 +406,7 @@ final class UserPreludeTests: XCTestCase {
         let (document, origin) = resolver.resolve(id: "settings.main", bundled: bundled)
         XCTAssertEqual(origin, .userPrelude(directory.appendingPathComponent("components.loom")))
         XCTAssertEqual(text(document), "80")
-        XCTAssertEqual(store.compiles, 4)
+        XCTAssertEqual(store.compiles, 5)
     }
 
     func testOpenScreensFollowTheComponentsFileThroughTheWatcher() throws {
@@ -396,12 +438,14 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(afterWrite.first, .userPreludeFallback(components, LoomUserPrelude.waitingReason), "the screen shows its served document until it is warm")
         XCTAssertEqual(afterWrite.last, .userPrelude(components), "then it reloads with the recompiled document")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "40")
+        XCTAssertEqual(watcher.userPrelude.retainedScreens, 5, "three compiled screens and two ineligible ones")
 
         try FileManager.default.removeItem(at: components)
         try? FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(components))
         let afterRemove = settle()
         XCTAssertEqual(afterRemove.last, .bundled, "removing the file brings the served screen back")
         XCTAssertFalse(watcher.userPrelude.isActive)
+        XCTAssertEqual(watcher.userPrelude.retainedScreens, 0, "removing the file drops the whole index")
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).0, bundled)
         withExtendedLifetime(subscription) {}
     }

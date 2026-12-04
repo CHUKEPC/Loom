@@ -475,6 +475,15 @@ public final class LoomLibraries {
         pure.fallback != nil || actions.fallback != nil || asyncActions.fallback != nil || sources.fallback != nil
     }
 
+    public func violation(functionNames: [String], trust: LoomTrust) -> String? {
+        for name in functionNames {
+            guard let f = functions[name] ?? asyncFunctions[name] else { return "unknown function \(name)" }
+            guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
+            if let refused = refusal(name, f) { return refused }
+        }
+        return nil
+    }
+
     public func violation(_ document: Document, trust: LoomTrust) -> String? {
         if !document.hasAsyncActions {
             for name in document.functions {

@@ -24,6 +24,13 @@ public enum LoomCompilation {
 
     public static var compileWithModules: ((String, String?, LoomLibraries?, LoomTrust, LoomModuleResolver?, String?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))?
 
+    public static var compileEncoded: ((String, String?, LoomLibraries?, LoomTrust, LoomModuleResolver?, String?) throws -> Data)?
+
+    public static func encoded(_ source: String, prelude: String?, libraries: LoomLibraries?, trust: LoomTrust, modules: LoomModuleResolver? = nil, sourceID: String? = nil) throws -> Data {
+        if let compileEncoded { return try compileEncoded(source, prelude, libraries, trust, mayImportModules(source) ? modules : nil, sourceID) }
+        return try document(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID).encoded()
+    }
+
     public static func sourceMap(_ source: String, prelude: String?, libraries: LoomLibraries?, trust: LoomTrust, modules: LoomModuleResolver? = nil, sourceID: String? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard mayImportModules(source), let modules, let compileWithModules else { return try compile(source, prelude, libraries, trust) }
         return try compileWithModules(source, prelude, libraries, trust, modules, sourceID)

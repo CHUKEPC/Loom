@@ -118,6 +118,7 @@ struct Reader {
     var depth = 0
     var remainingValues = LoomRuntimeLimits.valueNodes
     var remainingInstructions = LoomRuntimeLimits.valueNodes
+    var internsShapes = true
 
     init(_ bytes: [UInt8], limits: DecodeLimits) {
         self.bytes = bytes
@@ -221,7 +222,7 @@ struct Reader {
                 if let last = keys.last, !(last < k) { throw fail("shape keys not sorted") }
                 keys.append(k)
             }
-            shapes.append(LoomShape.of(sorted: keys))
+            shapes.append(internsShapes ? LoomShape.of(sorted: keys) : LoomShape.detached(sorted: keys))
         }
     }
 
@@ -543,6 +544,36 @@ extension Document {
 
     public init(data: Data, limits: DecodeLimits = DecodeLimits()) throws {
         try self.init(binaryPrefix: Self.prepareBinaryPrefix(data, limits: limits))
+    }
+
+    public struct Summary: Equatable {
+        public let title: String
+        public let state: [String]
+        public let functions: [String]
+    }
+
+    public static func summary(of data: Data, limits: DecodeLimits = DecodeLimits()) throws -> Summary {
+        var r = try prepareBinaryPrefix(data, limits: limits).reader
+        r.internsShapes = false
+        if r.version >= 6 { try r.shapeTable() }
+        let title = try r.string()
+        let stateCount = try r.uint(max: 4096)
+        var state: [String] = []
+        state.reserveCapacity(min(stateCount, r.bytes.count - r.pos))
+        for _ in 0..<stateCount {
+            state.append(try r.string())
+            _ = try r.value()
+        }
+        var functions: [String] = []
+        if r.version >= 2 {
+            let functionCount = try r.uint(max: 1024)
+            for _ in 0..<functionCount {
+                let name = try r.string()
+                guard validName(name, limit: 128, dot: true) else { throw r.fail("bad function name") }
+                functions.append(name)
+            }
+        }
+        return Summary(title: title, state: state, functions: functions)
     }
 
     public static func prepareBinaryPrefix(_ data: Data, limits: DecodeLimits = DecodeLimits()) throws -> BinaryPrefix {
