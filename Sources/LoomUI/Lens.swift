@@ -3,9 +3,17 @@ import ObjectiveC
 import QuartzCore
 
 final class LoomLensRuntime {
-    static let shared: LoomLensRuntime? = {
+    static let shared = LoomLensRuntime()
+
+    static var portalType: CALayer.Type? {
         guard #available(macOS 26.0, *), LoomGlassTemplates.available else { return nil }
-        return LoomLensRuntime()
+        return validatedPortalType
+    }
+
+    private static let validatedPortalType: CALayer.Type? = {
+        guard let type = NSClassFromString("CAPortalLayer") as? CALayer.Type,
+              supports(type, setters: ["sourceLayer": "@", "hidesSourceLayer": "B", "matchesPosition": "B", "matchesTransform": "B"]) else { return nil }
+        return type
     }()
 
     private let layerTypes: [String: CALayer.Type]
@@ -14,9 +22,10 @@ final class LoomLensRuntime {
     private let filterSelector = NSSelectorFromString("filterWithName:")
 
     private init?() {
-        var layerTypes: [String: CALayer.Type] = [:]
+        guard let portalType = Self.portalType else { return nil }
+        var layerTypes: [String: CALayer.Type] = ["CAPortalLayer": portalType]
         var effectTypes: [String: NSObject.Type] = [:]
-        for name in ["CABackdropLayer", "CAPortalLayer", "CASDFLayer", "CASDFElementLayer"] {
+        for name in ["CABackdropLayer", "CASDFLayer", "CASDFElementLayer"] {
             guard let type = NSClassFromString(name) as? CALayer.Type else { return nil }
             layerTypes[name] = type
         }
@@ -30,7 +39,6 @@ final class LoomLensRuntime {
               Self.matches(factory, result: "@", arguments: ["@"]),
               Self.supports(filterType, setters: ["name": "@"]),
               Self.supports(layerTypes["CABackdropLayer"]!, setters: ["scale": "d"]),
-              Self.supports(layerTypes["CAPortalLayer"]!, setters: ["sourceLayer": "@", "hidesSourceLayer": "B", "matchesPosition": "B", "matchesTransform": "B"]),
               Self.supports(layerTypes["CASDFLayer"]!, setters: ["effect": "@", "smoothness": "d"]),
               Self.supports(layerTypes["CASDFElementLayer"]!, setters: ["mode": "@", "operation": "@"]),
               Self.supports(effectTypes["CASDFOutputEffect"]!, setters: ["minimum": "d", "maximum": "d"]),

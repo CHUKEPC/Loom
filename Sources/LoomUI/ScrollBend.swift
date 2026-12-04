@@ -6,11 +6,6 @@ final class LoomScrollBend {
     static let lead: CGFloat = 4
     static let fade: CGFloat = 6
     private static let strips = 8
-    private static let portalType: CALayer.Type? = {
-        guard let type = NSClassFromString("CAPortalLayer") as? CALayer.Type else { return nil }
-        let setters = ["setSourceLayer:", "setHidesSourceLayer:", "setMatchesPosition:", "setMatchesTransform:"]
-        return setters.allSatisfy { type.instancesRespond(to: NSSelectorFromString($0)) } ? type : nil
-    }()
 
     let clip = CALayer()
     let viewport = CALayer()
@@ -20,7 +15,7 @@ final class LoomScrollBend {
     private var size = CGSize.zero
 
     init?() {
-        guard let type = Self.portalType else { return nil }
+        guard let type = LoomLensRuntime.portalType else { return nil }
         clip.masksToBounds = true
         clip.addSublayer(viewport)
         for _ in 0 ..< Self.strips {
