@@ -6,13 +6,26 @@ import LoomCore
 @testable import LoomUI
 
 final class RenderedTextFindTests: XCTestCase {
+    private var application: NSApplication?
+
+    override func setUp() {
+        super.setUp()
+        application = NSApp
+        if ProcessInfo.processInfo.environment["LOOM_WINDOWLESS_TESTS"] == "1" { XCTAssertNil(application) }
+    }
+
+    override func tearDown() {
+        XCTAssertTrue(NSApp === application)
+        super.tearDown()
+    }
+
     private func view(_ source: String, height: CGFloat = 300) throws -> LoomView {
-        XCTAssertNil(NSApp)
+        XCTAssertTrue(NSApp === application)
         let document = try LoomCompiler.compile(source, trust: .app)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 360, height: height), trust: .app, startsSources: false)
         view.updateNow()
         XCTAssertNil(view.window)
-        XCTAssertNil(NSApp)
+        XCTAssertTrue(NSApp === application)
         return view
     }
 
@@ -94,7 +107,7 @@ final class RenderedTextFindTests: XCTestCase {
         let after = view.renderedTextSnapshot()
         XCTAssertEqual(after.matches("SECRET").count, 1)
         XCTAssertTrue(after.matches("INLINE").isEmpty)
-        XCTAssertNil(NSApp)
+        XCTAssertTrue(NSApp === application)
     }
 
     func testCollapsedHiddenOpacityAndTransparentInkExcluded() throws {
@@ -252,7 +265,7 @@ final class RenderedTextFindTests: XCTestCase {
         let rendered = try XCTUnwrap(search.reveal(try XCTUnwrap(search.matches.last)))
         XCTAssertFalse(view.rects(for: rendered).isEmpty)
         XCTAssertNotNil(view.element(id: "row_99"))
-        XCTAssertNil(NSApp)
+        XCTAssertTrue(NSApp === application)
     }
 
     func testLazyProjectionBudgetCancelAndStateInvalidation() throws {
@@ -335,7 +348,7 @@ final class RenderedTextFindTests: XCTestCase {
         XCTAssertEqual(calls, liveCalls)
         XCTAssertEqual(subscriptions, 0)
         XCTAssertEqual(actions, 0)
-        XCTAssertNil(NSApp)
+        XCTAssertTrue(NSApp === application)
     }
 
     func testLazyProjectionIncludesOffscreenHorizontalTableAndPreservesScrollBinding() throws {
