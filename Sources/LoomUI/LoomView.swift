@@ -2940,6 +2940,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     private weak var pressedSpoiler: TextLayer?
     private var linkCursor = false
     let textSelection = LoomTextSelection()
+    var renderedTextState: LoomRenderedTextState?
+    var activeTextSearches = 0
+    var textVisibilityGeneration: UInt64 = 0
+    public var onRenderedTextInvalidated: (() -> Void)?
 
     func link(at p: CGPoint) -> (Element, String)? {
         if usesNativeParagraphTextInteraction, let hit = nativeParagraphLinkHit(at: p) {
@@ -4795,11 +4799,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         return nil
     }
 
-    private func staleRows(_ fe: Element, _ offsets: [CGFloat], keepLo: CGFloat, keepHi: CGFloat, pinned: Int, retained: Int, limit: Int) -> [Int] {
+    func staleRows(_ fe: Element, _ offsets: [CGFloat], keepLo: CGFloat, keepHi: CGFloat, pinned: Int, retained: Int, limit: Int) -> [Int] {
         guard let span = fe.realizedSpan, span.upperBound < offsets.count else { return [] }
         if offsets[span.lowerBound] >= keepLo, offsets[span.upperBound] <= keepHi,
            (fe.layoutParent?.style.spacing ?? 0) >= 0 { return [] }
         guard let rows = fe.lazyRows, rows.count == offsets.count else { return [] }
+        var selectedRow: Int?
+        if activeTextSearches > 0, textSelection.hasSelection {
+            var selected = textSelection.element
+            while let element = selected {
+                if element.parent === fe { selectedRow = element.locals.last?.asInt; break }
+                selected = element.parent
+            }
+        }
         var a = 0, b = offsets.count
         while a < b {
             let m = (a + b) / 2
@@ -4819,18 +4831,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
         if below.count + above.count > fe.children.count * 4 {
             for row in fe.children {
                 guard let k = row.locals.last?.asInt, k >= 0, k < offsets.count else { continue }
-                if (k < keepFirst || k >= keepEnd) && k != pinned && k != retained {
+                if (k < keepFirst || k >= keepEnd) && k != pinned && k != retained && k != selectedRow {
                     stale.append(k)
                     if stale.count >= limit { break }
                 }
             }
             return stale
         }
-        for k in below where rows[k] != nil && k != pinned && k != retained {
+        for k in below where rows[k] != nil && k != pinned && k != retained && k != selectedRow {
             stale.append(k)
             if stale.count >= limit { return stale }
         }
-        for k in above.reversed() where rows[k] != nil && k != pinned && k != retained {
+        for k in above.reversed() where rows[k] != nil && k != pinned && k != retained && k != selectedRow {
             stale.append(k)
             if stale.count >= limit { return stale }
         }
@@ -5015,6 +5027,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate {
     }
 
     private func applyScrollStep(_ e: Element) {
+        invalidateRenderedText()
         let entry = LoomGlideTrace.enabled ? CACurrentMediaTime() : 0
         applyingScrollDepth += 1
         defer { applyingScrollDepth -= 1 }

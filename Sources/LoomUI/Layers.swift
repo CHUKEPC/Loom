@@ -596,9 +596,18 @@ final class TextLayer: LoomLayer {
 
     private(set) var glyphs: CALayer?
 
+    private(set) weak var displayedBox: TextBox?
+
     var image: Any? {
         get { (glyphs ?? self).contents }
-        set { (glyphs ?? self).contents = newValue }
+        set {
+            (glyphs ?? self).contents = newValue
+            let next = newValue == nil ? nil : box
+            if displayedBox !== next {
+                displayedBox = next
+                (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+            }
+        }
     }
 
     private func liftGlyphs(_ lift: Bool) {
@@ -782,6 +791,10 @@ final class TextLayer: LoomLayer {
         l.offset = spec.offset
         l.version &+= 1
         l.setNeedsDisplay()
+        if displayedBox !== box {
+            displayedBox = box
+            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        }
     }
 
     func speculation() -> (size: CGSize, scale: CGFloat, space: CGColorSpace)? {
@@ -810,11 +823,14 @@ final class TextLayer: LoomLayer {
         syncOnce = false
         glyphs?.removeFromSuperlayer()
         glyphs = nil
+        if revealed { (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1 }
         revealed = false
         removeDust()
         removeEmoji()
         revealing?.removeFromSuperlayer()
         revealing = nil
+        displayedBox = nil
+        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         box = nil
         cachedInkBox = nil
         cachedInk = nil
@@ -1259,9 +1275,17 @@ final class TextLayer: LoomLayer {
         dust = []
     }
 
+    func revealForTextProjection() {
+        guard let box, !box.spoilers.isEmpty else { return }
+        revealed = true
+        refresh()
+    }
+
     func reveal() {
         guard let box = box, !box.spoilers.isEmpty, !revealed else { return }
         revealed = true
+        (renderer?.hostView as? LoomView)?.textVisibilityGeneration &+= 1
+        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         let fading = dust
         dust = []
         let overlay = CALayer()

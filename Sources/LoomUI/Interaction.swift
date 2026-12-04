@@ -112,6 +112,7 @@ public extension LoomView {
     }
 
     func setInteractionHidden(_ hidden: Bool, id: String) {
+        invalidateRenderedText()
         var ids: Set<String> = []
         swap(&ids, &interactionHidden)
         if hidden { ids.insert(id) } else { ids.remove(id) }
@@ -129,6 +130,7 @@ public extension LoomView {
     }
 
     internal func setInteractionHeld(_ held: Bool, id: String) {
+        invalidateRenderedText()
         var ids: Set<String> = []
         swap(&ids, &interactionHidden)
         if held { ids.insert(id) } else { ids.remove(id) }

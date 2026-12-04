@@ -15,7 +15,7 @@ extension TextSystem {
     static let quoteBar: CGFloat = 3
     static let quoteGap: CGFloat = 20
 
-    static func quotedLines(_ typesetter: CTTypesetter, length: Int, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: [NSAttributedString.Key: Any]) -> (lines: [CTLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, rects: [(frame: CGRect, quote: Int)]) {
+    static func quotedLines(_ typesetter: CTTypesetter, length: Int, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: [NSAttributedString.Key: Any]) -> (lines: [CTLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, rects: [(frame: CGRect, quote: Int)], source: CTLine?) {
         func quote(at index: Int) -> Int? {
             guard length > 0 else { return nil }
             let p = min(index, length - 1)
@@ -32,6 +32,7 @@ extension TextSystem {
         var first = true
         var wasQuoted = false
         var truncated = false
+        var source: CTLine?
         var start = 0
         while true {
             var breakInset: CGFloat = 0
@@ -65,7 +66,10 @@ extension TextSystem {
                 var measured = CGFloat(CTLineGetTypographicBounds(original, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(original))
                 var line = original
                 if measured >= width {
-                    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attrs))
+                    var tokenAttributes = attrs
+                    tokenAttributes[TextBox.truncationTokenKey] = true
+                    source = original
+                    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
                     line = CTLineCreateTruncatedLine(original, Double(width), truncation == 1 ? .middle : (truncation == 2 ? .start : .end), token) ?? token
                     measured = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
                     truncated = true
@@ -98,7 +102,7 @@ extension TextSystem {
             }
         }
         if lines.isEmpty { height = lineHeight + spacing }
-        return (lines, origins, maxW, height, truncated, combine(rects))
+        return (lines, origins, maxW, height, truncated, combine(rects), source)
     }
 
     static func combine(_ rects: [(frame: CGRect, quote: Int)]) -> [(frame: CGRect, quote: Int)] {

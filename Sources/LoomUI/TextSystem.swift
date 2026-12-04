@@ -262,6 +262,7 @@ final class TextBox {
     }
     var wrapped = false
     var truncated = false
+    var truncationSource: CTLine?
     var rasterized = false
     weak var liveLayer: TextLayer?
 
@@ -1192,10 +1193,10 @@ public final class TextSystem: TextMeasurer {
 
     private static func lastAttributedLine(_ text: NSAttributedString, typesetter: CTTypesetter,
                                            font: NSFont, start: Int, maxWidth: CGFloat,
-                                           truncation: CTLineTruncationType, useContextColor: Bool = false) -> (line: CTLine, truncated: Bool) {
+                                           truncation: CTLineTruncationType, useContextColor: Bool = false) -> (line: CTLine, truncated: Bool, source: CTLine?) {
         let remaining = CFRange(location: start, length: text.length - start)
         let original = CTTypesetterCreateLineWithOffset(typesetter, remaining, 0)
-        guard attributedLineWidth(original) >= maxWidth else { return (original, false) }
+        guard attributedLineWidth(original) >= maxWidth else { return (original, false, nil) }
 
         let colorIndex = min(text.length - 1, start + max(1, CTTypesetterSuggestClusterBreak(typesetter, start, Double(maxWidth))) - 1)
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
@@ -1207,8 +1208,9 @@ public final class TextSystem: TextMeasurer {
         } else {
             attributes[.foregroundColor] = NSColor.black
         }
+        attributes[TextBox.truncationTokenKey] = true
         let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
-        return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, token) ?? token, true)
+        return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, token) ?? token, true, original)
     }
 
     private static func attributedTruncationInk(_ text: NSAttributedString, near index: Int) -> Int {
@@ -1990,7 +1992,7 @@ public final class TextSystem: TextMeasurer {
             let attributed = NSAttributedString(string: k.text, attributes: attrs)
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
             let truncation: CTLineTruncationType = k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end)
-            let (line, truncated) = TextSystem.lastAttributedLine(attributed, typesetter: typesetter, font: base.0, start: 0, maxWidth: width,
+            let (line, truncated, truncationSource) = TextSystem.lastAttributedLine(attributed, typesetter: typesetter, font: base.0, start: 0, maxWidth: width,
                                                                 truncation: truncation, useContextColor: true)
             let size = CGSize(width: ceil(TextSystem.attributedLineWidth(line)), height: base.2 + base.3)
             let x = TextSystem.attributedLineContainsRightToLeftRuns(line) ? CGFloat(CTLineGetPenOffsetForFlush(line, 1, Double(size.width))) : 0
@@ -2001,6 +2003,7 @@ public final class TextSystem: TextMeasurer {
             box.string = k.text as NSString
             box.paletteIdentity = theme.identity
             box.truncated = truncated
+            box.truncationSource = truncationSource
             return box
         }
         if k.strike, k.legacyStrike {
@@ -2130,6 +2133,7 @@ public final class TextSystem: TextMeasurer {
         var lines: [CTLine] = []
         var origins: [CGPoint] = []
         var truncated = false
+        var truncationSource: CTLine?
         var start = 0
         var maxW: CGFloat = 0
         var y: CGFloat = 0
@@ -2143,6 +2147,7 @@ public final class TextSystem: TextMeasurer {
             maxW = q.width
             y = q.height
             truncated = q.truncated
+            truncationSource = q.source
             quoteBoxes = q.rects.map { r in
                 let quote = quoteRanges[r.quote].quote
                 return TextQuote(frame: r.frame, color: theme.color(quote.color, default: "accent"), secondary: quote.secondary.map { theme.color($0, default: "accent") }, tertiary: quote.tertiary.map { theme.color($0, default: "accent") }, icon: quote.icon.flatMap { theme.images?($0) })
@@ -2171,6 +2176,8 @@ public final class TextSystem: TextMeasurer {
                         tokenAttributes[.foregroundColor] = NSColor(cgColor: theme.color(inks[ink].ref, default: inks[ink].fallback))
                         tokenAttributes[TextBox.inkKey] = ink
                     }
+                    tokenAttributes[TextBox.truncationTokenKey] = true
+                    truncationSource = rest
                     let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: tokenAttributes))
                     line = CTLineCreateTruncatedLine(rest, Double(lineWidth), k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token) ?? line
                     truncated = true
@@ -2212,6 +2219,7 @@ public final class TextSystem: TextMeasurer {
         box.lineHeight = lineHeight
         box.wrapped = true
         box.truncated = truncated
+        box.truncationSource = truncationSource
         box.quotes = quoteBoxes
         return box
     }

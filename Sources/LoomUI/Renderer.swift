@@ -1283,6 +1283,7 @@ final class Renderer {
     }
 
     func renderScroll(_ scroll: Element, host: CALayer, removed: [Element] = [], asyncText: Bool) {
+        (hostView as? LoomView)?.invalidateRenderedText()
         scopedRenders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1378,6 +1379,7 @@ final class Renderer {
 
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
                 rootFrame: CGRect? = nil, crossfades: [LoomListRowCrossfade] = []) {
+        (hostView as? LoomView)?.invalidateRenderedText()
         renders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1471,6 +1473,7 @@ final class Renderer {
         if changed.isEmpty {
             return !element.touched && !hasPendingImagePriorities && liveGlassGroups.isEmpty && mediaDust.count == 0
         }
+        (hostView as? LoomView)?.invalidateRenderedText()
         var outer = false
         for e in changed {
             guard e.rendered, e.dirty.rawValue != 0, e.dirty.isSubset(of: Dirty.motion), e.children.isEmpty,
@@ -2463,6 +2466,7 @@ final class Renderer {
             if let old = e.renderObject as? LoomLayer { recycle(old); liveLayers -= 1 }
             for c in e.children { detachKeepingSourceImages(c) }
             let l = dequeue(FlatLayer.self) as! FlatLayer
+            l.renderer = self
             l.owner = e
             e.renderObject = l
             liveLayers += 1
@@ -2504,6 +2508,7 @@ final class Renderer {
                 l.generation += 1
                 let image = key.image(plan.ops, size: frame.size, scale: scale)
                 if l.contents as CFTypeRef? !== image as CFTypeRef? { l.contents = image }
+                else { l.keepDisplayedContents() }
             } else {
                 let prefetch = activeCreateMargin > createMargin
                 let repaint = !prefetch && l.paintedContents != nil && !sizeChanged
@@ -2855,6 +2860,7 @@ final class Renderer {
     }
 
     func recolor() -> LoomRecolorResult {
+        (hostView as? LoomView)?.invalidateRenderedText()
         var result = LoomRecolorResult()
         if deadBindings > 0 && deadBindings * 2 > themeBindings.count { compactBindings() }
         guard !themeBindings.isEmpty else { return result }

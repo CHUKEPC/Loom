@@ -1438,6 +1438,60 @@ public final class LoomRuntime {
         return row
     }
 
+    package func textProjectionSlots(for list: Element) -> [Int] {
+        var dependencies = SlotSet()
+        var visited = Set<Int32>()
+        func node(_ index: Int32, children: Bool) {
+            guard nodes.indices.contains(Int(index)), visited.insert(index).inserted else { return }
+            for prop in nodes[Int(index)].props {
+                switch prop.value {
+                case let .expr(index): dependencies.formUnion(exprs[Int(index)].deps)
+                case let .binding(index) where prop.key != .scrollBinding && prop.key != .geometryBinding: dependencies.insert(Int(index))
+                default: break
+                }
+            }
+            if children { for child in nodes[Int(index)].children { node(child, children: true) } }
+        }
+        node(list.node, children: true)
+        var parent = list.parent
+        while let ancestor = parent {
+            node(ancestor.node, children: false)
+            parent = ancestor.parent
+        }
+        return dependencies.slots.filter { slots.indices.contains($0) }
+    }
+
+    package func projectLazyRow(_ list: Element, index: Int, environment: LoomEnvironment, maximumElements: Int) -> (runtime: LoomRuntime, row: Element)? {
+        guard trust == .app, !hasPendingChanges, !hasPendingLazyRowRemovals, !hasLazyRowResources,
+              list.isLazy, index >= 0, index < list.rowCount, let parent = list.layoutParent, parent.kind == .list, !list.isLazyGrid else { return nil }
+        let node = nodes[Int(list.node)]
+        let value = structuralValue(list, node, .items)
+        let mapped = list.displayOrder.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? index
+        guard let item = item(of: value, at: mapped) else { return nil }
+        var projectionDocument = document
+        projectionDocument.nodes.append(Node(kind: .list, props: [Prop(.spacing, .constant(.int(0)))]))
+        projectionDocument.root = Int32(projectionDocument.nodes.count - 1)
+        let initialState = Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), slots))
+        let projection = LoomRuntime(document: projectionDocument, initialState: initialState, lazy: false, trust: .user, maximumElements: maximumElements)
+        guard projection.exceeded == nil else { return nil }
+        projection.hostEnvironment = nil
+        projection.environment = environment
+        let projectedList = Element(node: list.node, kind: .group, scope: LocalScope.make(list.scope))
+        projectedList.storedStyle.font = list.effectiveFont
+        projectedList.storedStyle.fontSet = true
+        projectedList.storedStyle.foreground = list.effectiveForeground
+        projection.root.children = [projectedList]
+        projectedList.parent = projection.root
+        projection.meterEnter()
+        let row = projection.makeRow(projectedList, node: node, item: item, index: index)
+        projection.meterLeave()
+        projectedList.children = [row]
+        projection.recomputeSubtree(projectedList)
+        projection.recomputeSubtree(projection.root)
+        guard projection.exceeded == nil else { return nil }
+        return (projection, row)
+    }
+
     public func endInsertions() {
         pruneLazyLists()
         for fe in lazyLists {

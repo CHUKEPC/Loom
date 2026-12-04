@@ -63,6 +63,21 @@ struct FlatPlan {
 
 final class FlatLayer: LoomLayer {
     var generation = 0
+    private(set) var displayedGeneration: Int?
+    weak var renderer: Renderer?
+
+    override var contents: Any? {
+        get { super.contents }
+        set {
+            super.contents = newValue
+            displayedGeneration = newValue == nil ? nil : generation
+            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        }
+    }
+    func keepDisplayedContents() {
+        displayedGeneration = paintedContents == nil ? nil : generation
+    }
+
     private(set) var overlays: [FlatLayer?] = []
 
     override func commonInit() {
