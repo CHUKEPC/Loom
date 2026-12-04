@@ -79,6 +79,62 @@ final class MenuPanelChromeTests: XCTestCase {
         XCTAssertEqual(panel.content.frame, panel.bounds)
     }
 
+    func testGlassHostedContentStaysInPanelCoordinatesWhenTheBackdropMoves() throws {
+        try XCTSkipUnless(LoomMenuPanel.supportsGlass)
+        let panel = panel(.glass)
+        let body = NSRect(x: 20, y: 12, width: 150, height: 60)
+        panel.bodyRect = body
+        for backdrop in [NSRect(x: 5, y: 7, width: 180, height: 85), body, nil] {
+            panel.backdropRect = backdrop
+            panel.layoutSubtreeIfNeeded()
+            XCTAssertEqual(panel.content.convert(panel.content.bounds, to: panel), body)
+            let material = try XCTUnwrap(panel.materialView)
+            XCTAssertEqual(material.convert(material.bounds, to: panel), backdrop ?? body)
+        }
+    }
+
+    func testGlassDismissalRestoresThePreviousMainOrTheEligibleKeyWindow() {
+        final class MainWindow: NSWindow {
+            var restorations = 0
+            override func makeMain() { restorations += 1 }
+        }
+        let rect = NSRect(x: 200, y: 200, width: 150, height: 90)
+        let previous = MainWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
+        let key = MainWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
+        let modal = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        modal.orderFront(nil)
+        XCTAssertFalse(modal.canBecomeMain)
+        func showMenu() -> LoomMenuWindow {
+            let menu = LoomMenuWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            menu.show(asMain: true, currentMain: previous)
+            return menu
+        }
+        previous.orderFront(nil)
+        key.orderFront(nil)
+        defer {
+            modal.orderOut(nil)
+            previous.orderOut(nil)
+            key.orderOut(nil)
+        }
+        let overModal = showMenu()
+        previous.restorations = 0
+        key.restorations = 0
+        overModal.finishDismissal(active: true, currentMain: overModal, key: modal)
+        XCTAssertFalse(overModal.isVisible)
+        XCTAssertEqual(previous.restorations, 1)
+
+        let replaced = showMenu()
+        replaced.finishDismissal(active: true, currentMain: key, key: key)
+        XCTAssertEqual(previous.restorations, 1)
+        XCTAssertEqual(key.restorations, 0)
+
+        let overClosingWindow = showMenu()
+        previous.orderOut(nil)
+        overClosingWindow.finishDismissal(active: true, currentMain: nil, key: key)
+        XCTAssertFalse(overClosingWindow.isVisible)
+        XCTAssertEqual(key.restorations, 1)
+    }
+
     func testVeilHasNoMaterialView() {
         XCTAssertNil(panel(.veil).materialView)
     }
