@@ -470,6 +470,32 @@ public enum LoomMenuNavigation {
         entries.lastIndex(where: { $0.selectable && $0.key == key })
     }
 
+    public static func returnKeyEquivalent(key: String, modifiers: NSEvent.ModifierFlags) -> String? {
+        guard key == "\r" || key == "\u{3}" else { return nil }
+        var result = ""
+        for (flag, symbol): (NSEvent.ModifierFlags, String) in [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")] {
+            if modifiers.contains(flag) { result += symbol }
+        }
+        return result + (key == "\r" ? "↩" : "⌤")
+    }
+
+    static func returnKeyEquivalent(_ entries: [LoomMenuEntry], for event: NSEvent) -> Int? {
+        guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+              let key = returnKeyEquivalent(key: "\r", modifiers: event.modifierFlags) else { return nil }
+        return entries.firstIndex { entry in
+            entry.selectable && entry.enabled && !entry.hasSubmenu
+                && (entry.key == key || entry.key == String(key.dropLast()) + "⌤")
+        }
+    }
+
+    static func returnKeySelection(_ entries: [LoomMenuEntry], selected: Int?, event: NSEvent) -> Int? {
+        guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76 else { return nil }
+        if let row = returnKeyEquivalent(entries, for: event) { return event.isARepeat ? nil : row }
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+              let selected, entries.indices.contains(selected), entries[selected].selectable, entries[selected].enabled else { return nil }
+        return selected
+    }
+
     public static func keyEquivalent(for event: NSEvent) -> String? {
         guard event.modifierFlags.contains(.command) else { return nil }
         switch event.keyCode {
@@ -1242,6 +1268,13 @@ public final class LoomMenuPresenter {
             closeAll()
             return true
         }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if let row = LoomMenuNavigation.returnKeySelection(level.entries, selected: level.selected, event: event) {
+                select(level, row)
+                activate(level, row: row, byMouse: false)
+            }
+            return true
+        }
         if let key = LoomMenuNavigation.keyEquivalent(for: event) {
             invokeKeyEquivalent(key)
             return true
@@ -1255,9 +1288,6 @@ public final class LoomMenuPresenter {
             return true
         }
         switch event.keyCode {
-        case 36, 76:
-            if let row = level.selected { activate(level, row: row, byMouse: false) }
-            return true
         case 126:
             select(level, LoomMenuNavigation.previous(level.entries, from: level.selected))
             return true
