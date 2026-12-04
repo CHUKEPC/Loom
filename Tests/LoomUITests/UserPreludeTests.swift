@@ -465,8 +465,12 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(host.resolver.signature(of: directory.appendingPathComponent("components.loom")), .signed)
         XCTAssertEqual(tools.call("loom_read_components", [:])["constants"] as? [[String: String]], [["name": "pageInset", "value": "20", "user": "24"], ["name": "rowInset", "value": "14"]])
         XCTAssertEqual(tools.call("loom_write_components", ["source": "let pageInset = "])["ok"] as? Bool, false)
-        XCTAssertEqual(tools.call("loom_revert_components", [:])["reverted"] as? Bool, true)
+        let reverted = tools.call("loom_revert_components", [:])
+        XCTAssertEqual(reverted["version"] as? Int, 0, "\(reverted)")
+        XCTAssertEqual(reverted["canRedo"] as? Bool, true, "\(reverted)")
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("components.loom").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("components.loom.sig").path))
+        XCTAssertEqual(tools.call("loom_redo", ["id": "components"])["version"] as? Int, 1)
+        XCTAssertEqual(host.components(), "let pageInset = 24")
     }
 }

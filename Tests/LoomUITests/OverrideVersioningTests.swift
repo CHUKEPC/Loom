@@ -300,7 +300,7 @@ final class OverrideVersioningTests: XCTestCase {
                                      context: { LoomUIContext(theme: .light, localize: { $0 }) }, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
         let tools = LoomAgentTools(host: host)
         let written = tools.call("loom_write_screen", ["id": "s", "source": mine(v1), "request": "rename the title"])
-        XCTAssertEqual(written["installed"] as? Bool, true, "\(written)")
+        XCTAssertEqual(written["version"] as? Int, 1, "\(written)")
         let report = tools.call("loom_version", [:])
         XCTAssertEqual(report["flavour"] as? String, "beta")
         XCTAssertEqual(report["build"] as? String, "100")

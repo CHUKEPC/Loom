@@ -220,13 +220,13 @@ final class OverrideAccessTests: XCTestCase {
         XCTAssertNotNil(checked["diff"])
 
         let written = tools.call("loom_edit_screen", ["id": "player", "edits": edits, "request": "falling snow"])
-        XCTAssertEqual(written["installed"] as? Bool, true, "\(written)")
+        XCTAssertEqual(written["version"] as? Int, 1, "\(written)")
         XCTAssertTrue((written["diff"] as? String)?.contains("+    Text(\"snow\")") == true)
         let current = try XCTUnwrap(tools.call("loom_read_screen", ["id": "player"])["source"] as? String)
         XCTAssertTrue(current.contains("Text(\"snow\")"))
 
         let second = tools.call("loom_edit_screen", ["id": "player", "edits": [["old": "Text(\"snow\")", "new": "Text(\"more snow\")"]], "request": "more snow"])
-        XCTAssertEqual(second["installed"] as? Bool, true, "\(second)")
+        XCTAssertEqual(second["version"] as? Int, 2, "\(second)")
         let record = try XCTUnwrap(host.resolver.record(id: "player"))
         XCTAssertEqual(record.request, "falling snow\nmore snow")
         XCTAssertTrue(record.diff.contains("-    Text(\"Track\")") == false && record.diff.contains("+    Text(\"more snow\")"), record.diff)

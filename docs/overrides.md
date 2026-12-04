@@ -55,6 +55,14 @@ prelude.install(resolver: resolver, abi: hostABI, cacheDirectory: cachesFolder, 
 - **Cache.** With a `cacheDirectory`, every result (failures too) is written as `<key>.loomc` with a signature sidecar, signed by the resolver's `signer`, or, when it has no key, by a random key that lives only as long as the `LoomUserPrelude`; only the index stays in memory. The key covers the source bytes, the effective prelude, the trust and the host's ABI, and the entry records the SHA-256 of every module the compile read, checked before reuse. An entry whose signature doesn't verify is compiled again and never decoded, and one that no longer decodes is deleted and compiled again. A restart reuses the entries; a full warm-up deletes the ones nothing refers to.
 - **Zero cost without it.** Without a valid `components.loom` the warm-up stops before asking the host for screens: no source reads, no compiles, nothing cached, and `resolve` returns what it would without a user prelude.
 
+## History
+
+Every override id, and `components`, keeps its versions in `<overrides>/<id>.loom.history` (`LoomOverrideHistory`, `LoomOverrideHistoryStore`), signed like an override, so a strict host rejects a history another program wrote or changed.
+- Version 0 is the bundled screen and is never stored. Every installed change (`loom_write_screen`, `loom_edit_screen`, `loom_write_components`) adds a version with the request, the date, a short summary, the full source, and the base and diff it was made against. The last 50 are kept.
+- `loom_undo`, `loom_redo` and `loom_goto` move a cursor and install that version through `writeOverride` (with its record) or `writeComponents`. Version 0 removes the override and keeps the history, so redo still works. A new change after an undo drops the versions ahead of it.
+- A version made for an older base is merged onto the current base (`LoomTextMerge`) and checked with `validate(id:source:bundled:)` before it is installed. A re-applied override keeps its version number.
+- An override that existed before its history becomes version 1 the first time the history is read or a change is made.
+
 ## Live reload
 
 - `LoomOverrideWatcher.shared(folder)` is one watcher per folder for the whole process; there is no per-view watcher or polling. Every screen host subscribes to its id (`subscribe(id:_:)`) when it is created, so screens reload whether or not they are on screen.
