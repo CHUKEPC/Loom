@@ -93,6 +93,8 @@ final class LoomReorder {
 }
 
 extension LoomView {
+    public var isReordering: Bool { reorder != nil }
+
     static let reorderSlide = LoomCurve(kind: .timing("default"), duration: 0.25, delay: 0)
     static let reorderDrop = 0.25
     static let reorderCorners = 0.18
